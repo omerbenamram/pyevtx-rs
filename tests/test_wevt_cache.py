@@ -105,3 +105,52 @@ def test_wevt_cache_add_dir_of_a_missing_directory_raises(tmp_path: Path):
     empty = tmp_path / "empty"
     empty.mkdir()
     assert cache.add_dir(empty) == 0
+
+
+# Service Control Manager's 7045 ("A service was installed in the system"): record 52 of
+# `samples/mta/system-sample.evtx` installed this driver.
+SCM_PROVIDER = "{555908d1-a6d7-4695-8e1e-26931d2012f4}"
+SERVICE_INSTALLED = """<?xml version="1.0" encoding="utf-8"?>
+<EventData>
+  <Data Name="ServiceName">Microsoft Tunnel Miniport Adapter Driver</Data>
+  <Data Name="ImagePath">\\SystemRoot\\System32\\drivers\\tunnel.sys</Data>
+  <Data Name="ServiceType">kernel mode driver</Data>
+  <Data Name="StartType">demand start</Data>
+  <Data Name="AccountName"></Data>
+</EventData>
+"""
+
+
+@pytest.fixture
+def services_cache(tmp_path: Path, repo_root: Path) -> WevtCache:
+    """A cache of `services.exe`'s templates, written as a `.wevtcache` file with one entry."""
+    crim = (repo_root / "tests" / "fixtures" / "services_wevt_template.bin").read_bytes()
+    path = tmp_path / "services.wevtcache"
+    entry = bytes([1]) + len(crim).to_bytes(8, "little") + crim
+    path.write_bytes(b"WEVTCACH" + (1).to_bytes(4, "little") + (1).to_bytes(4, "little") + entry)
+    return WevtCache.load(path)
+
+
+def test_render_record_xml_uses_the_event_data_instance(services_cache: WevtCache, repo_root: Path):
+    sample = repo_root / "samples" / "mta" / "system-sample.evtx"
+    template_guid = services_cache.resolve_template_guid(SCM_PROVIDER, 7045, 0)
+
+    # By default, the values are those of the instance of that template, not of the record's
+    # first instance, which is its `System` element's.
+    assert services_cache.render_record_xml(sample, 52, template_guid=template_guid) == SERVICE_INSTALLED
+    assert (
+        services_cache.render_record_xml(sample, 52, provider_guid=SCM_PROVIDER, event_id=7045, version=0)
+        == SERVICE_INSTALLED
+    )
+    assert services_cache.render_record_xml(sample, 52, template_instance_index=1, template_guid=template_guid) == SERVICE_INSTALLED
+
+    # An index still picks that instance, whatever its template.
+    system_values = services_cache.render_record_xml(sample, 52, template_instance_index=0, template_guid=template_guid)
+    assert "Microsoft Tunnel Miniport Adapter Driver" not in system_values
+
+    with pytest.raises(ValueError, match="no TemplateInstance at index 2"):
+        services_cache.render_record_xml(sample, 52, template_instance_index=2, template_guid=template_guid)
+
+    # Record 48 is a 7000, of another template.
+    with pytest.raises(ValueError, match=f"Record 48 has no TemplateInstance of template {template_guid}"):
+        services_cache.render_record_xml(sample, 48, template_guid=template_guid)

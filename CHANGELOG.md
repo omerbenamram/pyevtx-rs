@@ -8,6 +8,14 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- `WevtCache.render_record_xml` rendered a template with the values of the record's first
+  template instance, which is its `System` element's, so every field of the event data was
+  wrong. By default it now takes the values of the instance whose template is the one being
+  rendered, and raises `ValueError` when the record has none. `template_instance_index` now
+  defaults to `None`; an index given still picks that instance.
+
 ## [0.16.0 - 2026-12-05]
 
 This release is built on evtx 0.16.1, which fixes many ways a damaged or crafted log could

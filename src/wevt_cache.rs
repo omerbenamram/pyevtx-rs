@@ -198,25 +198,31 @@ impl PyWevtCache {
     #[pyo3(signature = (
         evtx_path_or_file_like,
         record_id,
-        template_instance_index=0,
+        template_instance_index=None,
         template_guid=None,
         provider_guid=None,
         event_id=None,
         version=None,
         ansi_codec=None
     ))]
-    /// render_record_xml(self, evtx_path_or_file_like, record_id, template_instance_index=0, template_guid=None, provider_guid=None, event_id=None, version=None, ansi_codec=None, /)
+    /// render_record_xml(self, evtx_path_or_file_like, record_id, template_instance_index=None, template_guid=None, provider_guid=None, event_id=None, version=None, ansi_codec=None, /)
     /// --
     ///
     /// End-to-end offline rendering:
-    /// - Extract TemplateInstance substitution values from an EVTX record.
     /// - Resolve the template GUID (either directly, or from provider_guid/event_id/version).
+    /// - Take the substitution values of the record's template instance of that template.
     /// - Render the template to XML using the offline cache.
+    ///
+    /// A record has a template instance for its `System` element and one for its event data,
+    /// which is the one a manifest's template renders. By default the values are those of the
+    /// instance whose template GUID is the template's; a record with none raises `ValueError`.
+    /// `template_instance_index` picks an instance by its place in the record instead, counted
+    /// from 0 in the order the record holds them.
     fn render_record_xml(
         &self,
         evtx_path_or_file_like: Py<PyAny>,
         record_id: u64,
-        template_instance_index: usize,
+        template_instance_index: Option<usize>,
         template_guid: Option<String>,
         provider_guid: Option<String>,
         event_id: Option<u16>,
@@ -275,12 +281,27 @@ impl PyWevtCache {
                 }
 
                 let instances = record.template_instances().map_err(PyEvtxError)?;
-                let instance = instances.get(template_instance_index).ok_or_else(|| {
-                    PyErr::new::<PyValueError, _>(format!(
-                        "Record {} has no TemplateInstance at index {}",
-                        record.event_record_id, template_instance_index
-                    ))
-                })?;
+                let instance = match template_instance_index {
+                    Some(index) => instances.get(index).ok_or_else(|| {
+                        PyErr::new::<PyValueError, _>(format!(
+                            "Record {} has no TemplateInstance at index {}",
+                            record.event_record_id, index
+                        ))
+                    })?,
+                    None => instances
+                        .iter()
+                        .find(|instance| {
+                            instance.template_guid.as_ref().is_some_and(|guid| {
+                                normalize_guid(&guid.to_string()) == template_guid
+                            })
+                        })
+                        .ok_or_else(|| {
+                            PyErr::new::<PyValueError, _>(format!(
+                                "Record {} has no TemplateInstance of template {}",
+                                record.event_record_id, template_guid
+                            ))
+                        })?,
+                };
 
                 let temp = self
                     .temps_by_guid
