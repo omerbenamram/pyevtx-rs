@@ -158,6 +158,7 @@ def test_render_record_xml_uses_the_event_data_instance(services_cache: WevtCach
     with pytest.raises(ValueError, match="no TemplateInstance at index 2"):
         services_cache.render_record_xml(sample, 52, template_instance_index=2, template_guid=template_guid)
 
-    # Record 48 is a 7000, of another template.
-    with pytest.raises(ValueError, match=f"Record 48 has no TemplateInstance of template {template_guid}"):
-        services_cache.render_record_xml(sample, 48, template_guid=template_guid)
+    # Record 48 is a 7000, of another template: a log's copy of a template can have another
+    # GUID than the manifest's, so the values are then those of the second instance.
+    other = services_cache.render_record_xml(sample, 48, template_guid=template_guid)
+    assert '<Data Name="ServiceName">CldFlt</Data>' in other

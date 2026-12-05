@@ -412,8 +412,9 @@ class WevtCache:
         
         A record has a template instance for its `System` element and one for its event data,
         which is the one a manifest's template renders. By default the values are those of the
-        instance whose template GUID is the template's; a record with none raises `ValueError`.
-        `template_instance_index` picks an instance by its place in the record instead, counted
-        from 0 in the order the record holds them.
+        instance whose template GUID is the template's. The log's copy of a template can have
+        another GUID than the manifest's, and then they are those of the record's second
+        instance, or of its only one. `template_instance_index` picks an instance by its place
+        in the record instead, counted from 0 in the order the record holds them.
         """
 
