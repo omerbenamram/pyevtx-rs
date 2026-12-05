@@ -429,14 +429,21 @@ class WevtCache:
         
         `substitutions` should be a list of values like: None/bool/int/float/str/bytes.
         """
-    def render_record_xml(self, evtx_path_or_file_like: typing.Any, record_id: builtins.int, template_instance_index: builtins.int = 0, template_guid: typing.Optional[builtins.str] = None, provider_guid: typing.Optional[builtins.str] = None, event_id: typing.Optional[builtins.int] = None, version: typing.Optional[builtins.int] = None, ansi_codec: typing.Optional[builtins.str] = None) -> builtins.str:
+    def render_record_xml(self, evtx_path_or_file_like: typing.Any, record_id: builtins.int, template_instance_index: typing.Optional[builtins.int] = None, template_guid: typing.Optional[builtins.str] = None, provider_guid: typing.Optional[builtins.str] = None, event_id: typing.Optional[builtins.int] = None, version: typing.Optional[builtins.int] = None, ansi_codec: typing.Optional[builtins.str] = None) -> builtins.str:
         r"""
-        render_record_xml(self, evtx_path_or_file_like, record_id, template_instance_index=0, template_guid=None, provider_guid=None, event_id=None, version=None, ansi_codec=None, /)
+        render_record_xml(self, evtx_path_or_file_like, record_id, template_instance_index=None, template_guid=None, provider_guid=None, event_id=None, version=None, ansi_codec=None, /)
         --
         
         End-to-end offline rendering:
-        - Extract TemplateInstance substitution values from an EVTX record.
         - Resolve the template GUID (either directly, or from provider_guid/event_id/version).
+        - Take the substitution values of the record's template instance of that template.
         - Render the template to XML using the offline cache.
+        
+        A record has a template instance for its `System` element and one for its event data,
+        which is the one a manifest's template renders. By default the values are those of the
+        instance whose template GUID is the template's. The log's copy of a template can have
+        another GUID than the manifest's, and then they are those of the record's second
+        instance, or of its only one. `template_instance_index` picks an instance by its place
+        in the record instead, counted from 0 in the order the record holds them.
         """
 
