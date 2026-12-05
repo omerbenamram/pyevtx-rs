@@ -8,6 +8,15 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Breaking changes
+
+- `WevtCache.render_record_xml` takes the values of the record's template instance whose
+  template is the one being rendered, or of its second instance when none has that template's
+  GUID, as `evtx_dump apply-wevt-cache` does. `template_instance_index` now defaults to `None`,
+  not `0`. This fixes the event data it rendered: the first instance is the record's `System`
+  element's, so every field had a value from there. Pass `template_instance_index=0` for the
+  instance it took before.
+
 ### Added
 
 - `MessageCatalog` and `PyEvtxParser(..., messages=...)` add the message text that Event Viewer
@@ -18,6 +27,14 @@ and this project adheres to
   `MessageCatalog` or the path of a folder of binaries, such as a copy of
   `C:\Windows\System32`. A path that gives no providers emits a `UserWarning`. Building a
   catalog releases the GIL. This is evtx's `evtx_dump --messages`.
+
+### Fixed
+
+- On Windows, an `OSError` that names a path (from `WevtCache.add_dll` and `add_dir`, and from
+  `MessageCatalog`) took the Windows error code for its `errno`. So a folder whose parent is
+  missing raised `ProcessLookupError`, and a file that can't be opened for lack of rights
+  an `OSError` with `errno` 5. The code is now the exception's `winerror`, and Python gives it
+  the matching `errno` and class, such as `FileNotFoundError` and `PermissionError`.
 
 ## [0.16.0 - 2026-12-05]
 

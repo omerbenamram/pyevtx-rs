@@ -184,39 +184,40 @@ impl PyWevtCache {
         let bump = Bump::new();
         let values = binxml_values_from_py_list(substitutions, &bump)?;
 
-        let guid = normalize_guid(&template_guid);
-        let temp = self.temps_by_guid.get(&guid).cloned().ok_or_else(|| {
-            PyErr::new::<PyKeyError, _>(format!("template GUID `{}` not found", guid))
-        })?;
+        let temp = self.temp(&normalize_guid(&template_guid))?;
 
-        Ok(
-            render_temp_to_xml_with_values(temp.as_slice(), &values, codec, &bump)
-                .map_err(PyEvtxError)?,
-        )
+        Ok(render_temp_to_xml_with_values(temp, &values, codec, &bump).map_err(PyEvtxError)?)
     }
 
     #[pyo3(signature = (
         evtx_path_or_file_like,
         record_id,
-        template_instance_index=0,
+        template_instance_index=None,
         template_guid=None,
         provider_guid=None,
         event_id=None,
         version=None,
         ansi_codec=None
     ))]
-    /// render_record_xml(self, evtx_path_or_file_like, record_id, template_instance_index=0, template_guid=None, provider_guid=None, event_id=None, version=None, ansi_codec=None, /)
+    /// render_record_xml(self, evtx_path_or_file_like, record_id, template_instance_index=None, template_guid=None, provider_guid=None, event_id=None, version=None, ansi_codec=None, /)
     /// --
     ///
     /// End-to-end offline rendering:
-    /// - Extract TemplateInstance substitution values from an EVTX record.
     /// - Resolve the template GUID (either directly, or from provider_guid/event_id/version).
+    /// - Take the substitution values of the record's template instance of that template.
     /// - Render the template to XML using the offline cache.
+    ///
+    /// A record has a template instance for its `System` element and one for its event data,
+    /// which is the one a manifest's template renders. By default the values are those of the
+    /// instance whose template GUID is the template's. The log's copy of a template can have
+    /// another GUID than the manifest's, and then they are those of the record's second
+    /// instance, or of its only one. `template_instance_index` picks an instance by its place
+    /// in the record instead, counted from 0 in the order the record holds them.
     fn render_record_xml(
         &self,
         evtx_path_or_file_like: Py<PyAny>,
         record_id: u64,
-        template_instance_index: usize,
+        template_instance_index: Option<usize>,
         template_guid: Option<String>,
         provider_guid: Option<String>,
         event_id: Option<u16>,
@@ -231,21 +232,16 @@ impl PyWevtCache {
         } else if let (Some(provider_guid), Some(event_id), Some(version)) =
             (provider_guid, event_id, version)
         {
-            let key = (normalize_guid(&provider_guid), event_id, version);
-            self.event_to_template_guid
-                .get(&key)
-                .cloned()
-                .ok_or_else(|| {
-                    PyErr::new::<PyKeyError, _>(format!(
-                        "No template_guid found for provider_guid={} event_id={} version={}",
-                        provider_guid, event_id, version
-                    ))
-                })?
+            self.resolve_template_guid(provider_guid, event_id, version)?
         } else {
             return Err(PyErr::new::<PyValueError, _>(
                 "Must provide template_guid, or (provider_guid, event_id, version)",
             ));
         };
+
+        // Before the log is read: a template the cache doesn't have is a `KeyError`, whatever
+        // the record holds.
+        let temp = self.temp(&template_guid)?;
 
         // Extract substitution values from the record.
         let file_or_file_like = FileOrFileLike::from_pyobject(evtx_path_or_file_like)?;
@@ -275,26 +271,36 @@ impl PyWevtCache {
                 }
 
                 let instances = record.template_instances().map_err(PyEvtxError)?;
-                let instance = instances.get(template_instance_index).ok_or_else(|| {
-                    PyErr::new::<PyValueError, _>(format!(
-                        "Record {} has no TemplateInstance at index {}",
-                        record.event_record_id, template_instance_index
-                    ))
-                })?;
-
-                let temp = self
-                    .temps_by_guid
-                    .get(&template_guid)
-                    .cloned()
-                    .ok_or_else(|| {
-                        PyErr::new::<PyKeyError, _>(format!(
-                            "template GUID `{}` not found",
-                            template_guid
+                let instance = match template_instance_index {
+                    Some(index) => instances.get(index).ok_or_else(|| {
+                        PyErr::new::<PyValueError, _>(format!(
+                            "Record {} has no TemplateInstance at index {}",
+                            record.event_record_id, index
                         ))
-                    })?;
+                    })?,
+                    // As `evtx_dump apply-wevt-cache` picks it. The log's copy of a template
+                    // often has another GUID than the manifest's (they come from different
+                    // builds), so the GUID picks the instance only when it can. Otherwise it
+                    // is the second one: in a Windows event the first fills in `System`, and
+                    // the second is the provider's own template.
+                    None => {
+                        let same_template = instances.iter().position(|instance| {
+                            instance.template_guid.as_ref().is_some_and(|guid| {
+                                guid.to_string().eq_ignore_ascii_case(&template_guid)
+                            })
+                        });
+                        let index = same_template.unwrap_or(usize::from(instances.len() > 1));
+                        instances.get(index).ok_or_else(|| {
+                            PyErr::new::<PyValueError, _>(format!(
+                                "Record {} has no TemplateInstance",
+                                record.event_record_id
+                            ))
+                        })?
+                    }
+                };
 
                 return Ok(render_temp_to_xml_with_values(
-                    temp.as_slice(),
+                    temp,
                     &instance.values,
                     codec,
                     &record.chunk.arena,
@@ -311,6 +317,16 @@ impl PyWevtCache {
 }
 
 impl PyWevtCache {
+    /// The bytes of the template with this GUID, which is normalized.
+    fn temp(&self, guid: &str) -> PyResult<&[u8]> {
+        self.temps_by_guid
+            .get(guid)
+            .map(|temp| temp.as_slice())
+            .ok_or_else(|| {
+                PyErr::new::<PyKeyError, _>(format!("template GUID `{}` not found", guid))
+            })
+    }
+
     fn insert_temp(&mut self, template_guid: &str, temp_bytes: Arc<Vec<u8>>) {
         let guid = normalize_guid(template_guid);
         self.temps_by_guid.insert(guid, temp_bytes);
