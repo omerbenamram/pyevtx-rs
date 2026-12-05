@@ -27,6 +27,23 @@ and this project adheres to
   chunk was found, and `header` describes the log made of the carved chunks. Finding no chunk
   gives no records, not an error. Ctrl-C stops the scan.
 
+- `MessageCatalog` and `PyEvtxParser(..., messages=...)` add the message text that Event Viewer
+  shows to each record, from provider binaries copied off a Windows system (their
+  `WEVT_TEMPLATE` manifests and message tables, with their `.mui` files). Each record whose
+  provider is in the catalog gets a `RenderingInfo` element with its message and its level,
+  task, opcode and keyword names, as with `mta=`, whose strings win. `messages=` takes a
+  `MessageCatalog` or the path of a folder of binaries, such as a copy of
+  `C:\Windows\System32`. A path that gives no providers emits a `UserWarning`. Building a
+  catalog releases the GIL. This is evtx's `evtx_dump --messages`.
+
+### Fixed
+
+- On Windows, an `OSError` that names a path (from `WevtCache.add_dll` and `add_dir`, and from
+  `MessageCatalog`) took the Windows error code for its `errno`. So a folder whose parent is
+  missing raised `ProcessLookupError`, and a file that can't be opened for lack of rights
+  an `OSError` with `errno` 5. The code is now the exception's `winerror`, and Python gives it
+  the matching `errno` and class, such as `FileNotFoundError` and `PermissionError`.
+
 ## [0.16.0 - 2026-12-05]
 
 This release is built on evtx 0.16.1, which fixes many ways a damaged or crafted log could

@@ -110,6 +110,21 @@ from evtx import PyEvtxParser
 parser = PyEvtxParser("log.evtx", mta="LocaleMetaData/log_1033.MTA")
 ```
 
+### Message text from provider binaries
+
+Without an `.MTA` file, the text can come from the binaries of the providers that wrote the events, copied off a Windows system: their `WEVT_TEMPLATE` manifests and their message tables, with the `.mui` files of a language folder such as `en-US`. Build a `MessageCatalog` of a copy of `C:\Windows\System32`, or pass the folder's path as `messages=`:
+
+```python
+from evtx import MessageCatalog, PyEvtxParser
+
+catalog = MessageCatalog.from_directory("System32", locale="en-US")
+print(catalog.provider_count)
+
+parser = PyEvtxParser("Security.evtx", messages=catalog)
+```
+
+Each record whose provider is in the catalog gets the same `RenderingInfo` element as with `mta=`. When both are given, the `.MTA` file's strings win. With either, parsing is several times slower, since each record's message is put together. Reading a whole System32 copy reads hundreds of megabytes, so build the catalog once and give it to each parser. `add_path()` adds another folder or a single binary, `add_classic_source()` an event source without a manifest, and `add_parameter_file()` a file such as `msobjs.dll`, whose strings replace the `%%1793` kind of insert. A parser keeps the catalog as it was when it was created.
+
 ### File and chunk headers
 
 `parser.header` gives what the log's file header says, and `parser.chunks()` what each chunk's header says, without parsing any record, much as `evtx_dump info` shows them. Start here with a log that is dirty, has wrapped around, or looks damaged:
@@ -178,6 +193,7 @@ Threads can share an iterator: a call to `next()` waits for the one before it to
 | `validate_checksums` | `False` | fail on a chunk whose CRC32 doesn't match. A log that was not closed cleanly can have one. |
 | `carve` | `False` | read the input as raw data, and parse every chunk found in it |
 | `mta` | `None` | an `.MTA` file to take message text from |
+| `messages` | `None` | a `MessageCatalog`, or a folder of provider binaries, to take message text from |
 | `wevt_cache` | `None` | templates for records whose template is missing from the log (see below) |
 
 ## Records whose template is missing

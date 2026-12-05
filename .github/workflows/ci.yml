@@ -48,6 +48,8 @@ jobs:
         with:
           repository: omerbenamram/evtx
           path: evtx-rs
+          # The provider binaries of samples/dlls, which tests/test_messages.py reads.
+          lfs: true
       - name: Install Python
         uses: actions/setup-python@v6
         with:

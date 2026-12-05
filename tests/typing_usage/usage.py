@@ -6,7 +6,7 @@ from pathlib import Path
 
 from typing import Any
 
-from evtx import PyEvtxParser, PyRecordsIterator
+from evtx import MessageCatalog, PyEvtxParser, PyRecordsIterator
 
 
 def record_ids(path: Path) -> list[int]:
@@ -40,3 +40,11 @@ def carved_offsets(path: Path) -> tuple[int, ...]:
     unreadable: int | None = parser.carved_unreadable_bytes
     assert unreadable is not None
     return parser.carved_chunk_offsets or ()
+
+
+def with_messages(path: Path, binaries: Path) -> list[str]:
+    catalog = MessageCatalog.from_directory(binaries, locale="en-US")
+    catalog.add_path(binaries / "services.exe")
+    providers: int = catalog.provider_count
+    assert providers >= 0
+    return [record["data"] for record in PyEvtxParser(path, messages=catalog).records_json()]

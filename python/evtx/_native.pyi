@@ -8,6 +8,7 @@ __all__ = [
     "Event",
     "FileHeader",
     "Manifest",
+    "MessageCatalog",
     "Provider",
     "PyEvtxParser",
     "PyRecordsIterator",
@@ -179,6 +180,105 @@ class Manifest:
         """
 
 @typing.final
+class MessageCatalog:
+    r"""
+    The event messages of provider binaries copied off a Windows system, such as a copy of
+    `C:\Windows\System32` with its `en-US` folder: the `WEVT_TEMPLATE` manifests of the binaries
+    and the `RT_MESSAGETABLE` strings of the binaries and their `.mui` files.
+    
+    Pass it to `PyEvtxParser(..., messages=catalog)`, and each record whose provider is in the
+    catalog gets a `RenderingInfo` element with its message and its level, task, opcode and
+    keyword names, as Event Viewer shows them. A record that an `.MTA` file (`mta=`) already
+    gives one keeps that.
+    
+    `MessageCatalog()` is empty. Fill it with `add_path()` and the other `add_` methods, or
+    build one with `MessageCatalog.from_directory()`. A parser that has the catalog keeps the
+    catalog as it was then: what is added later reaches only the parsers created after. So
+    adding to a catalog that a parser still has copies the catalog first: fill it before use.
+    
+    Example:
+        >>> catalog = MessageCatalog.from_directory("System32")
+        >>> for record in PyEvtxParser("Security.evtx", messages=catalog).records_json():
+        ...     print(json.loads(record["data"])["Event"]["RenderingInfo"]["Message"])
+    """
+    @property
+    def provider_count(self) -> builtins.int:
+        r"""
+        The number of manifest providers and classic event sources in the catalog.
+        """
+    def __new__(cls) -> MessageCatalog: ...
+    @staticmethod
+    def from_directory(path: typing.Any, locale: typing.Optional[builtins.str] = None) -> MessageCatalog:
+        r"""
+        from_directory(path, locale=None)
+        --
+        
+        A catalog of a copy of a Windows binaries folder, such as `C:\Windows\System32`, as
+        `add_path()` reads a folder.
+        """
+    def add_path(self, path: typing.Any, locale: typing.Optional[builtins.str] = None) -> None:
+        r"""
+        add_path(self, path, locale=None)
+        --
+        
+        Adds a folder of binaries, or a single binary.
+        
+        Every `.dll`, `.exe` and `.sys` file under a folder, in its subfolders too, that has a
+        `WEVT_TEMPLATE` manifest adds its providers. Their strings come from the `.mui` file of
+        the same name in the `locale` subfolder next to the binary (`en-US` when `locale` is
+        `None`), and from the binary's own message tables. `msobjs.dll`, or its `.mui` file, is
+        added as a parameter file (see `add_parameter_file()`). Files that aren't binaries, or
+        whose resources don't parse, are skipped. A provider already in the catalog keeps its
+        strings.
+        
+        A single binary is added the same way, with any name, and its `.mui` file comes from
+        the `locale` folder next to it.
+        
+        Raises `FileNotFoundError` when `path` doesn't exist, `OSError` when it can't be read,
+        and `ValueError` when a binary given on its own doesn't parse.
+        """
+    def add_provider_files(self, resource_file: typing.Any, message_files: typing.Optional[typing.Sequence[typing.Any]] = None) -> builtins.int:
+        r"""
+        add_provider_files(self, resource_file, message_files=None)
+        --
+        
+        Adds the manifest providers of `resource_file`, the path of a binary with a
+        `WEVT_TEMPLATE` resource, with strings from its own message table and from
+        `message_files`, a list of paths of binaries (such as its `.mui` files) whose strings
+        come first. Returns how many providers it added: a provider already in the catalog
+        keeps its strings, unless it has none.
+        
+        Raises `OSError` when a file can't be read (`FileNotFoundError` when it is missing),
+        and `ValueError` when `resource_file` doesn't parse. A message file whose strings don't
+        parse is skipped.
+        """
+    def add_classic_source(self, name: builtins.str, message_files: typing.Sequence[typing.Any]) -> None:
+        r"""
+        add_classic_source(self, name, message_files)
+        --
+        
+        Adds a classic event source: an event log provider without a manifest, matched by the
+        `Name` of a record's `Provider`, in any case. `message_files` is a list of paths of the
+        binaries with its strings (its `EventMessageFile`s). Its events' message ids are
+        `(Qualifiers << 16) | EventID`.
+        
+        Raises `OSError` when a file can't be read (`FileNotFoundError` when it is missing). A
+        message file whose strings don't parse is skipped.
+        """
+    def add_parameter_file(self, path: typing.Any) -> None:
+        r"""
+        add_parameter_file(self, path)
+        --
+        
+        Adds a parameter message file, a binary whose strings replace `%%<id>` in messages and
+        event data, as `msobjs.dll` does for the Security log (Windows' `ParameterMessageFile`).
+        
+        Raises `OSError` when the file can't be read (`FileNotFoundError` when it is missing),
+        and `ValueError` when its strings don't parse.
+        """
+    def __repr__(self) -> builtins.str: ...
+
+@typing.final
 class Provider:
     @property
     def identifier(self) -> builtins.str: ...
@@ -197,7 +297,7 @@ class Provider:
 @typing.final
 class PyEvtxParser:
     r"""
-    PyEvtxParser(path_or_file_like, number_of_threads=None, ansi_codec=None, validate_checksums=None, separate_json_attributes=None, indent=None, wevt_cache=None, skip_errors=False, recover_records=False, mta=None, carve=False)
+    PyEvtxParser(path_or_file_like, number_of_threads=None, ansi_codec=None, validate_checksums=None, separate_json_attributes=None, indent=None, wevt_cache=None, skip_errors=False, recover_records=False, mta=None, carve=False, messages=None)
     --
     
     Returns an instance of the parser.
@@ -253,6 +353,15 @@ class PyEvtxParser:
             `carved_unreadable_bytes`; a file-like object that raises ends the carving with its
             exception. With `mta`, a carved record can get another event's message, as the
             `.MTA` file finds a message by the record's position and ID. Off by default.
+    
+        `messages` (MessageCatalog, str, bytes or `os.PathLike`, optional): event messages from
+            provider binaries copied off a Windows system, as a `MessageCatalog` or the path of
+            a folder of them, such as a copy of `C:\Windows\System32`, which is read as
+            `MessageCatalog.from_directory(path)` reads it, with its `en-US` strings. Each
+            record whose provider is in the catalog gets a `RenderingInfo` element, as with
+            `mta`, whose strings win. A path that gives no providers emits a `UserWarning`.
+            Parsing is several times slower with it, as with `mta`. A path is read again for
+            each parser: for several logs, build one `MessageCatalog`.
     """
     @property
     def header(self) -> FileHeader:
@@ -277,7 +386,7 @@ class PyEvtxParser:
         searched for chunks: `0` for a source that reads without errors. Each 4 KiB page with a
         byte that can't be read counts. `None` without `carve`.
         """
-    def __new__(cls, path_or_file_like: typing.Any, number_of_threads: typing.Optional[builtins.int] = None, ansi_codec: typing.Optional[builtins.str] = None, validate_checksums: typing.Optional[builtins.bool] = None, separate_json_attributes: typing.Optional[builtins.bool] = None, indent: typing.Optional[builtins.bool] = None, wevt_cache: typing.Optional[typing.Any] = None, skip_errors: builtins.bool = False, recover_records: builtins.bool = False, mta: typing.Optional[typing.Any] = None, carve: builtins.bool = False) -> PyEvtxParser: ...
+    def __new__(cls, path_or_file_like: typing.Any, number_of_threads: typing.Optional[builtins.int] = None, ansi_codec: typing.Optional[builtins.str] = None, validate_checksums: typing.Optional[builtins.bool] = None, separate_json_attributes: typing.Optional[builtins.bool] = None, indent: typing.Optional[builtins.bool] = None, wevt_cache: typing.Optional[typing.Any] = None, skip_errors: builtins.bool = False, recover_records: builtins.bool = False, mta: typing.Optional[typing.Any] = None, carve: builtins.bool = False, messages: typing.Optional[typing.Any] = None) -> PyEvtxParser: ...
     def chunks(self) -> builtins.list[ChunkHeader]:
         r"""
         chunks(self, /)
