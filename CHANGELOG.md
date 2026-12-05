@@ -12,34 +12,33 @@ and this project adheres to
 
 This release is built on evtx 0.16.1, which fixes many ways a damaged or crafted log could
 lose records, render the wrong data or give output that isn't well-formed. It also fixes a
-hang after `fork`, takes paths that aren't UTF-8, and adds a source distribution. Breaking
-changes says what changes in the records.
+hang after `fork`, takes paths that aren't UTF-8, and adds a source distribution.
 
 ### Breaking changes
 
-The XML and JSON that `records()` and `records_json()` return, from evtx 0.16
-([its notes](https://github.com/omerbenamram/evtx/releases/tag/v0.16.0) give every change).
-The output for every sample log is the same as before. These are the changes most likely to
-reach a caller, and the linked notes have the rest:
+evtx 0.16 changes the XML and JSON that `records()` and `records_json()` return. The output
+for every sample log is the same as before. These are the changes most likely to reach a
+caller; [the evtx 0.16 notes](https://github.com/omerbenamram/evtx/releases/tag/v0.16.0) list
+every one.
 
 - JSON: an array value with one item, of an integer or Bool type, is a number or a bool, as
   each item of a longer array is. It was a string (`"5"`).
-- JSON: in an `EventData` or `UserData` where a `Data` has a name, a `Data` with text and no
-  name, and the attributes of a `Data` with more than `Name`, are no longer dropped. They are
-  members as any other element is (`"Data":"text"`).
+- JSON: in an `EventData` or `UserData` that has a named `Data`, two things are no longer
+  dropped: a `Data` with text and no name, and the attributes of a `Data` other than `Name`.
+  Each is a member, as any other element is (`"Data":"text"`).
 - JSON: no two members of one object share a key. A repeated name is numbered on until its key
   is new (`D`, `D_1`, `D_1_1`).
 - A record with an element or attribute name that isn't an XML name (one with a quote, a space,
-  `<`, `>` or `=` in it) fails, where the name was written as it was. So does a record with a
-  value that needs more bytes than its descriptor gives it, which used to render with data that
-  was not its own.
+  `<`, `>` or `=` in it) fails, where the name was written as it was.
+- A record with a value that needs more bytes than its descriptor gives it fails. It used to
+  render with data that was not its own.
 - XML: a character that XML doesn't allow is `_` in a CDATA section and a processing instruction
   too, and a reference to an entity XML doesn't define is written as its text (`&amp;name;`).
 - A log whose last chunk is cut off by the end of the file (an interrupted copy) gives the
-  records of that chunk that fit, which were dropped without an error. The record that the end
-  of the file cuts into then raises `RuntimeError`, where iteration used to end quietly before
-  the chunk: use `skip_errors=True` to get a `RuntimeWarning` for it. `chunks()` lists the
-  cut-off chunk too, and `validate_checksums=True` fails it as a whole.
+  records of that chunk that fit. They were dropped without an error.
+- The record that the end of the file cuts into raises `RuntimeError`, where iteration used
+  to end quietly before the chunk. With `skip_errors=True` it is a `RuntimeWarning`.
+- `chunks()` lists a cut-off last chunk, and `validate_checksums=True` fails it as a whole.
 - A chunk whose string table is damaged gives its records, where it failed as a whole.
 - An element that depends on a BinXML value with nothing in it is left out, as one that
   depends on a NULL value is.
@@ -71,7 +70,6 @@ reach a caller, and the linked notes have the rest:
 - A build from the source distribution uses the dependency versions of the `Cargo.lock` that
   it ships, which are the ones the wheels were built and tested with. It used to resolve the
   newest versions that `Cargo.toml` allows.
-
 - The package no longer says that it supports PyPy. The classifier was there,
   but no PyPy wheel was ever built or tested. Building on PyPy from the source
   distribution is untested.

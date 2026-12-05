@@ -64,7 +64,12 @@ impl From<PyEvtxError> for PyErr {
                 ChunkError::FailedToSeekToChunk(io) | ChunkError::FailedToReadChunk(io) => {
                     io_error_with_message(&io, message)
                 }
-                _ => PyRuntimeError::new_err(message),
+                // Named, so that a variant a new evtx adds is sorted here by hand.
+                ChunkError::IncompleteChunk
+                | ChunkError::FailedToParseChunkHeader(_)
+                | ChunkError::InvalidChunkHeaderChecksum { .. }
+                | ChunkError::InvalidChunkChecksum { .. }
+                | ChunkError::InvalidFreeSpaceOffset { .. } => PyRuntimeError::new_err(message),
             },
             EvtxError::InputError(InputError::FailedToOpenFile { source, .. }) => {
                 io_error_with_message(&source, message)

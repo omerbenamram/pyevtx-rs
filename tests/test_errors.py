@@ -36,8 +36,7 @@ def test_a_damaged_string_table_does_not_cost_its_chunk_its_records(small_sample
     first_id, last_id = struct.unpack_from("<QQ", chunk, 24)
     struct.pack_into("<I", chunk, 128, 65535)
     records = PyEvtxParser(io.BytesIO(source[:4096] + chunk), validate_checksums=False).records()
-    # The chunk failed as a whole ("Failed to build string cache") up to evtx 0.15. Records
-    # name their strings by offset, so they don't need the table.
+    # Records name their strings by offset, so they don't need the table.
     assert [record["event_record_id"] for record in records] == list(
         range(first_id, last_id + 1)
     )
@@ -96,9 +95,8 @@ def test_what_a_file_likes_read_raises_is_what_the_caller_gets(
     chunk = source[_HEADER : _HEADER + _CHUNK]
     data = source[:_HEADER] + chunk * 6
     per_chunk = len(list(PyEvtxParser(io.BytesIO(source)).records()))
-    # No read starts past the end of the log. One does start at the end: the parser looks
-    # there for a last chunk that the end of the file cut off.
-    never = len(data) + 1
+    # A read does start at the end: the parser looks there for a cut-off last chunk.
+    past_the_end = len(data) + 1
 
     def parser(at, **kwargs):
         return PyEvtxParser(
@@ -118,7 +116,7 @@ def test_what_a_file_likes_read_raises_is_what_the_caller_gets(
     # While records are read, with errors skipped or not. Records read before come first,
     # and the exception ends the log: the parser may be anywhere in the file by then.
     for skip_errors in (False, True):
-        log = _RaisingReads(data, never, error)
+        log = _RaisingReads(data, past_the_end, error)
         records = PyEvtxParser(
             log, number_of_threads=num_threads, skip_errors=skip_errors
         ).records()
@@ -133,11 +131,11 @@ def test_what_a_file_likes_read_raises_is_what_the_caller_gets(
         assert len(got) <= 3 * per_chunk
         if num_threads == 1:
             assert len(got) == 3 * per_chunk
-        log.at = never
+        log.at = past_the_end
         assert list(records) == []
 
     # And while chunk headers are read.
-    log = _RaisingReads(data, never, error)
+    log = _RaisingReads(data, past_the_end, error)
     headers = PyEvtxParser(log, skip_errors=True)
     log.at = _HEADER + 3 * _CHUNK
     with pytest.raises(type(error)) as raised:
@@ -147,8 +145,7 @@ def test_what_a_file_likes_read_raises_is_what_the_caller_gets(
 
 @pytest.mark.parametrize("skip_errors", [False, True])
 def test_a_read_that_fails_while_a_chunk_is_read_is_an_oserror(small_sample, skip_errors):
-    # It was a RuntimeError, as a chunk that doesn't parse is, so `skip_errors=True` skipped a
-    # file that can't be read as it skips a damaged record.
+    # `skip_errors=True` must not skip a file that can't be read as it skips a damaged record.
     class TooManyBytes(io.BytesIO):
         def read(self, size=-1):
             data = super().read(size)
