@@ -14,7 +14,9 @@ and this project adheres to
   unallocated space, a memory dump or a log whose file header is gone, and parses them as a
   log. Copies of a chunk are parsed once. `carved_chunk_offsets` gives where in the input
   each chunk was found, and `carved_unreadable_bytes` how much of the input could not be
-  read. Both are `None` without `carve`. Finding no chunk gives no records, not an error.
+  read. Both are `None` without `carve`. The `offset` of a header from `chunks()` is where its
+  chunk was found, and `header` describes the log made of the carved chunks. Finding no chunk
+  gives no records, not an error. Ctrl-C stops the scan.
 
 ## [0.16.0 - 2026-12-05]
 

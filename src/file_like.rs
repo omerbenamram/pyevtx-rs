@@ -98,6 +98,44 @@ impl Seek for Watched {
     }
 }
 
+/// How much of a source is read between two checks for a signal, such as Ctrl-C.
+const SIGNAL_CHECK_EVERY: usize = 64 << 20;
+
+/// A source that is read whole with the GIL released, as carving reads it: now and then it
+/// lets Python handle its signals, and what a handler raises (a `KeyboardInterrupt`) is kept
+/// in `raised` like an exception of a file-like object, and ends the reading.
+struct Interruptible<R> {
+    source: R,
+    raised: Raised,
+    /// The bytes read since the last check.
+    unchecked: usize,
+}
+
+impl<R: Read> Read for Interruptible<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let Interruptible {
+            source,
+            raised,
+            unchecked,
+        } = self;
+        raised.io(|| {
+            if *unchecked >= SIGNAL_CHECK_EVERY {
+                *unchecked = 0;
+                Python::attach(|py| py.check_signals()).map_err(io::Error::other)?;
+            }
+            let read = source.read(buf)?;
+            *unchecked += read;
+            Ok(read)
+        })
+    }
+}
+
+impl<R: Seek> Seek for Interruptible<R> {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.source.seek(pos)
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum FileOrFileLike {
     File(PathBuf),
@@ -187,6 +225,11 @@ impl FileOrFileLike {
         py: Python<'_>,
     ) -> PyResult<(EvtxParser<Box<dyn ReadSeek>>, Raised, Carved)> {
         let (reader, raised) = self.into_reader()?;
+        let reader = Interruptible {
+            source: reader,
+            raised: raised.clone(),
+            unchecked: 0,
+        };
         let carved = py.detach(|| CarvedEvtx::new(reader));
         // What `read()` raised, even when the scan went on past it as past a bad sector.
         if let Some(error) = raised.take() {

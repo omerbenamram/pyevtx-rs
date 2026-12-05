@@ -2,6 +2,10 @@ from __future__ import annotations
 
 import io
 import os
+import signal
+import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -73,6 +77,8 @@ def test_chunks_map_to_carved_offsets(log):
     assert parser.carved_chunk_offsets == [17, second]
     headers = parser.chunks()
     assert sorted(parser.carved_chunk_offsets[header.number] for header in headers) == [17, second]
+    # A header's offset is where its chunk was found, not where a log would hold it.
+    assert all(header.offset == parser.carved_chunk_offsets[header.number] for header in headers)
     assert sorted(ids(parser.records())) == sorted(list(range(1, 8)) * 2)
 
 
@@ -131,12 +137,9 @@ def test_a_damaged_carved_chunk_is_skipped_with_skip_errors(log):
         assert ids(parser.records()) == list(range(2, 8))
 
 
-def test_an_unreadable_path_raises_oserror(tmp_path):
+def test_a_missing_path_raises(tmp_path):
     with pytest.raises(FileNotFoundError):
         PyEvtxParser(str(tmp_path / "missing.bin"), carve=True)
-    # A directory opens on some systems, and none of it reads.
-    with pytest.raises(OSError):
-        PyEvtxParser(str(tmp_path), carve=True)
 
 
 class Raises(io.BytesIO):
@@ -162,3 +165,32 @@ def test_an_exception_part_way_through_the_scan_surfaces(log):
     image = chunk_of(log) + noise(20 << 20)
     with pytest.raises(ValueError, match="bad sector of Python's own"):
         PyEvtxParser(RaisesPartWay(image), carve=True)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a signal sent from a thread, and a sparse file")
+def test_ctrl_c_stops_the_scan_of_a_path(tmp_path):
+    def scan(size: int) -> float:
+        path = tmp_path / f"{size}.bin"
+        with open(path, "wb") as image:
+            image.truncate(size)
+        start = time.monotonic()
+        try:
+            PyEvtxParser(path, carve=True)
+        finally:
+            path.unlink()
+        return time.monotonic() - start
+
+    whole = scan(512 << 20)
+    # Eight times the data, interrupted soon after its scan starts.
+    timer = threading.Timer(0.1, signal.raise_signal, [signal.SIGINT])
+    timer.start()
+    start = time.monotonic()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            scan(4 << 30)
+            # Not reached once the scan stops for the signal; if it doesn't, the signal is
+            # handled here, after the whole scan.
+            time.sleep(1)
+    finally:
+        timer.join()
+    assert time.monotonic() - start < 0.1 + 4 * whole

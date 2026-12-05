@@ -29,7 +29,8 @@ class ChunkHeader:
     @property
     def offset(self) -> builtins.int:
         r"""
-        Where the chunk starts in the file.
+        Where the chunk starts in the file. With `carve=True`, where it was found in the
+        source.
         """
     @property
     def first_event_record_number(self) -> builtins.int: ...
@@ -246,8 +247,11 @@ class PyEvtxParser:
             unallocated space, a memory dump or a log whose file header is gone, rather than as
             a log. Every 64 KiB chunk found in it is parsed as a chunk of a log made of them, in
             the order found, with exact copies left out. The scan reads all of the source, with
-            the GIL released. `carved_chunk_offsets` says where each chunk was found. Finding no
-            chunk is not an error: there are then no records. With `mta`, a carved record can
+            the GIL released, and Ctrl-C stops it. `carved_chunk_offsets` says where each chunk
+            was found. Finding no chunk is not an error: there are then no records. A part of a
+            path that can't be read, such as a bad sector, is passed over and counted in
+            `carved_unreadable_bytes`; a file-like object that raises ends the carving with its
+            exception. With `mta`, a carved record can
             get another event's message, as the `.MTA` file finds a message by the record's
             position and ID. Off by default.
     """
@@ -255,14 +259,16 @@ class PyEvtxParser:
     def header(self) -> FileHeader:
         r"""
         The log's file header, as read when the parser was created: its version, flags, chunk
-        numbers and next record ID, and whether its CRC32 matches.
+        numbers and next record ID, and whether its CRC32 matches. With `carve=True` it is not
+        read from the source, even when the source has one: it is the header of the log made of
+        the carved chunks, with their count and the next record ID after theirs.
         """
     @property
     def carved_chunk_offsets(self) -> typing.Optional[builtins.list[builtins.int]]:
         r"""
         With `carve=True`, where in the source each carved chunk was found, by chunk number:
-        the chunk that `chunks()` gives as `number` n, or that an error names as chunk n, starts
-        at `carved_chunk_offsets[n]` in the source. An empty list when no chunk was found, and
+        the chunk that an error names as chunk n starts at `carved_chunk_offsets[n]` in the
+        source, which is also the `offset` that `chunks()` gives it. An empty list when no chunk was found, and
         `None` without `carve`.
         """
     @property

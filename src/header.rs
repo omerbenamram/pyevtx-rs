@@ -104,7 +104,8 @@ pub struct PyChunkHeader {
     /// The chunk's number in the file.
     #[pyo3(get)]
     number: u64,
-    /// Where the chunk starts in the file.
+    /// Where the chunk starts in the file. With `carve=True`, where it was found in the
+    /// source.
     #[pyo3(get)]
     offset: u64,
     #[pyo3(get)]
@@ -167,6 +168,17 @@ impl PyChunkHeader {
             header_checksum_valid: chunk.validate_header_checksum(),
             events_checksum_valid: chunk.validate_data_checksum(),
         }
+    }
+}
+
+impl PyChunkHeader {
+    /// Says where a carved chunk was found, which is not where a log would hold it.
+    pub(crate) fn found_at(&mut self, offset: u64) {
+        self.offset = offset;
+    }
+
+    pub(crate) fn number(&self) -> u64 {
+        self.number
     }
 }
 

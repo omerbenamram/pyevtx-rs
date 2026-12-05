@@ -86,7 +86,7 @@ for record in parser.records_json():
 
 ### Carving chunks from raw data
 
-A log's records are kept in 64 KiB chunks, and each chunk holds all it needs to be read. `carve=True` reads the input as raw data, such as a disk image, unallocated space, a memory dump or a log whose file header is gone, and parses every chunk found in it. `carved_chunk_offsets` says where in the input each chunk was found, by chunk number, and `carved_unreadable_bytes` how much of the input could not be read.
+A log's records are kept in 64 KiB chunks, and each chunk holds all it needs to be read. `carve=True` reads the input as raw data, such as a disk image, unallocated space, a memory dump or a log whose file header is gone, and parses every chunk found in it. `carved_chunk_offsets` says where in the input each chunk was found, by chunk number, and `carved_unreadable_bytes` how much of the input could not be read. The `offset` of each header that `chunks()` returns is where that chunk was found too. `header` is not read from the input: it describes the log made of the carved chunks.
 
 ```python
 from evtx import PyEvtxParser
@@ -176,6 +176,7 @@ Threads can share an iterator: a call to `next()` waits for the one before it to
 | `indent` | `True` | indent the XML. JSON is always compact. |
 | `ansi_codec` | `windows-1252` | the encoding of ANSI strings in the log, such as `windows-1251` or `gbk` |
 | `validate_checksums` | `False` | fail on a chunk whose CRC32 doesn't match. A log that was not closed cleanly can have one. |
+| `carve` | `False` | read the input as raw data, and parse every chunk found in it |
 | `mta` | `None` | an `.MTA` file to take message text from |
 | `wevt_cache` | `None` | templates for records whose template is missing from the log (see below) |
 
