@@ -33,3 +33,10 @@ def first_xml(path: str) -> str:
 def iterate_parser(path: str) -> list[str]:
     # Iterating the parser itself gives the XML records.
     return [str(record["data"]) for record in PyEvtxParser(path)]
+
+
+def carved_offsets(path: Path) -> tuple[int, ...]:
+    parser = PyEvtxParser(path, carve=True)
+    unreadable: int | None = parser.carved_unreadable_bytes
+    assert unreadable is not None
+    return parser.carved_chunk_offsets or ()

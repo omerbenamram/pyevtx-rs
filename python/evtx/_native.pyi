@@ -29,7 +29,8 @@ class ChunkHeader:
     @property
     def offset(self) -> builtins.int:
         r"""
-        Where the chunk starts in the file.
+        Where the chunk starts in the file. With `carve=True`, where it was found in the
+        source.
         """
     @property
     def first_event_record_number(self) -> builtins.int: ...
@@ -196,7 +197,7 @@ class Provider:
 @typing.final
 class PyEvtxParser:
     r"""
-    PyEvtxParser(path_or_file_like, number_of_threads=None, ansi_codec=None, validate_checksums=None, separate_json_attributes=None, indent=None, wevt_cache=None, skip_errors=False, recover_records=False, mta=None)
+    PyEvtxParser(path_or_file_like, number_of_threads=None, ansi_codec=None, validate_checksums=None, separate_json_attributes=None, indent=None, wevt_cache=None, skip_errors=False, recover_records=False, mta=None, carve=False)
     --
     
     Returns an instance of the parser.
@@ -241,14 +242,42 @@ class PyEvtxParser:
             `LocaleMetaData` folder Windows saves next to a log exported with display
             information. Each record then gets a `RenderingInfo` element with its message
             and its level, task, opcode and keyword names, in the file's language.
+    
+        `carve` (bool, optional): read `path_or_file_like` as raw data, such as a disk image,
+            unallocated space, a memory dump or a log whose file header is gone, rather than as
+            a log. Every 64 KiB chunk found in it is parsed as a chunk of a log made of them, in
+            the order found, with exact copies left out. The scan reads all of the source, with
+            the GIL released, and Ctrl-C stops it. `carved_chunk_offsets` says where each chunk
+            was found. Finding no chunk is not an error: there are then no records. A part of a
+            path that can't be read, such as a bad sector, is passed over and counted in
+            `carved_unreadable_bytes`; a file-like object that raises ends the carving with its
+            exception. With `mta`, a carved record can get another event's message, as the
+            `.MTA` file finds a message by the record's position and ID. Off by default.
     """
     @property
     def header(self) -> FileHeader:
         r"""
         The log's file header, as read when the parser was created: its version, flags, chunk
-        numbers and next record ID, and whether its CRC32 matches.
+        numbers and next record ID, and whether its CRC32 matches. With `carve=True` it is not
+        read from the source, even when the source has one: it is the header of the log made of
+        the carved chunks, with their count and the next record ID after theirs.
         """
-    def __new__(cls, path_or_file_like: typing.Any, number_of_threads: typing.Optional[builtins.int] = None, ansi_codec: typing.Optional[builtins.str] = None, validate_checksums: typing.Optional[builtins.bool] = None, separate_json_attributes: typing.Optional[builtins.bool] = None, indent: typing.Optional[builtins.bool] = None, wevt_cache: typing.Optional[typing.Any] = None, skip_errors: builtins.bool = False, recover_records: builtins.bool = False, mta: typing.Optional[typing.Any] = None) -> PyEvtxParser: ...
+    @property
+    def carved_chunk_offsets(self) -> typing.Optional[builtins.tuple[builtins.int, ...]]:
+        r"""
+        With `carve=True`, where in the source each carved chunk was found, by chunk number:
+        the chunk that an error names as chunk n starts at `carved_chunk_offsets[n]` in the
+        source, which is also the `offset` that `chunks()` gives it. An empty tuple when no chunk
+        was found, and `None` without `carve`.
+        """
+    @property
+    def carved_unreadable_bytes(self) -> typing.Optional[builtins.int]:
+        r"""
+        With `carve=True`, how many bytes of the source could not be read, and so were not
+        searched for chunks: `0` for a source that reads without errors. Each 4 KiB page with a
+        byte that can't be read counts. `None` without `carve`.
+        """
+    def __new__(cls, path_or_file_like: typing.Any, number_of_threads: typing.Optional[builtins.int] = None, ansi_codec: typing.Optional[builtins.str] = None, validate_checksums: typing.Optional[builtins.bool] = None, separate_json_attributes: typing.Optional[builtins.bool] = None, indent: typing.Optional[builtins.bool] = None, wevt_cache: typing.Optional[typing.Any] = None, skip_errors: builtins.bool = False, recover_records: builtins.bool = False, mta: typing.Optional[typing.Any] = None, carve: builtins.bool = False) -> PyEvtxParser: ...
     def chunks(self) -> builtins.list[ChunkHeader]:
         r"""
         chunks(self, /)
