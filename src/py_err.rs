@@ -59,11 +59,17 @@ impl From<PyEvtxError> for PyErr {
         let message = error_message(&err.0);
         match err.0 {
             EvtxError::FailedToParseChunk { source, .. } => match *source {
-                // This upstream variant does not expose the IO error through source().
-                ChunkError::FailedToSeekToChunk(io) => {
-                    io_error_with_message(&io, format!("{message}: {io}"))
+                // The file failed, not the log in it: an `OSError`, which `skip_errors`
+                // doesn't skip.
+                ChunkError::FailedToSeekToChunk(io) | ChunkError::FailedToReadChunk(io) => {
+                    io_error_with_message(&io, message)
                 }
-                _ => PyRuntimeError::new_err(message),
+                // Named, so that a variant a new evtx adds is sorted here by hand.
+                ChunkError::IncompleteChunk
+                | ChunkError::FailedToParseChunkHeader(_)
+                | ChunkError::InvalidChunkHeaderChecksum { .. }
+                | ChunkError::InvalidChunkChecksum { .. }
+                | ChunkError::InvalidFreeSpaceOffset { .. } => PyRuntimeError::new_err(message),
             },
             EvtxError::InputError(InputError::FailedToOpenFile { source, .. }) => {
                 io_error_with_message(&source, message)
@@ -113,7 +119,8 @@ pub(crate) fn py_err_from_wevt_cache_file_error(
         | E::InvalidMagic { .. }
         | E::UnsupportedVersion { .. }
         | E::UnknownEntryKind { .. }
-        | E::EntryLengthTooLarge { .. } => PyErr::new::<PyValueError, _>(format!("{e}")),
+        | E::EntryLengthTooLarge { .. }
+        | E::InvalidEntry { .. } => PyErr::new::<PyValueError, _>(format!("{e}")),
         E::EntryCountOverflow { .. } => PyErr::new::<PyRuntimeError, _>(format!("{e}")),
         E::Io { .. } => PyErr::new::<PyIOError, _>(format!("{e}")),
     }

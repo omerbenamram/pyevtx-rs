@@ -261,7 +261,7 @@ class PyEvtxParser:
         The chunks come in the order the records iterators read them, from the one that holds
         the oldest records, so a log that has wrapped around starts in the middle of the file.
         Empty chunks are left out. Checksums are checked whatever `validate_checksums` says. A
-        chunk that can't be read raises `RuntimeError`, or with `skip_errors=True` emits a
+        chunk that is damaged raises `RuntimeError`, or with `skip_errors=True` emits a
         `RuntimeWarning` and is left out.
         """
     def records(self) -> PyRecordsIterator:
