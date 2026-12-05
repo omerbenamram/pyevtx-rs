@@ -3,6 +3,7 @@ use pyo3::types::{PyBytes, PyString};
 use pyo3::{exceptions::PyTypeError, PyResult};
 use pyo3_file::PyFileLikeObject;
 
+use evtx_rs::carve::CarvedEvtx;
 use evtx_rs::EvtxParser;
 
 use crate::py_err::PyEvtxError;
@@ -146,10 +147,17 @@ pub(crate) fn required_path(obj: &Bound<'_, PyAny>, name: &str) -> PyResult<Path
     })
 }
 
+/// Where the chunks carved from a source were found, and how much of it couldn't be read.
+pub(crate) struct Carved {
+    /// The offset in the source of each chunk, by its number in the virtual log.
+    pub(crate) chunk_offsets: Vec<u64>,
+    pub(crate) unreadable_bytes: u64,
+}
+
 impl FileOrFileLike {
-    /// A parser of the log, and where what its file-like object raises is kept (nothing, for
-    /// a path).
-    pub(crate) fn into_parser(self) -> PyResult<(EvtxParser<Box<dyn ReadSeek>>, Raised)> {
+    /// The file to read, and where what its file-like object raises is kept (nothing, for a
+    /// path).
+    fn into_reader(self) -> PyResult<(Box<dyn ReadSeek>, Raised)> {
         let raised = Raised::default();
         let reader = match self {
             FileOrFileLike::File(path) => Box::new(std::fs::File::open(path)?) as Box<dyn ReadSeek>,
@@ -158,10 +166,39 @@ impl FileOrFileLike {
                 Box::new(Watched { file, raised })
             }
         };
-        let parser = EvtxParser::from_read_seek(reader)
-            // What `read()` raised, as it raised it, rather than an `OSError` made of it.
-            .map_err(|error| raised.or(PyEvtxError(error)))?;
+        Ok((reader, raised))
+    }
+
+    /// A parser of the log, and where what its file-like object raises is kept (nothing, for
+    /// a path).
+    pub(crate) fn into_parser(self) -> PyResult<(EvtxParser<Box<dyn ReadSeek>>, Raised)> {
+        let (reader, raised) = self.into_reader()?;
+        let parser = parser_of(reader, &raised)?;
         Ok((parser, raised))
+    }
+
+    /// A parser of the chunks carved from the source, which is raw data such as a disk image,
+    /// and where in the source they were found.
+    ///
+    /// The scan reads all of the source, so it runs with the GIL released. A file-like object
+    /// takes the GIL back for each of its reads.
+    pub(crate) fn into_carved_parser(
+        self,
+        py: Python<'_>,
+    ) -> PyResult<(EvtxParser<Box<dyn ReadSeek>>, Raised, Carved)> {
+        let (reader, raised) = self.into_reader()?;
+        let carved = py.detach(|| CarvedEvtx::new(reader));
+        // What `read()` raised, even when the scan went on past it as past a bad sector.
+        if let Some(error) = raised.take() {
+            return Err(error);
+        }
+        let carved = carved?;
+        let found = Carved {
+            chunk_offsets: carved.chunk_offsets().to_vec(),
+            unreadable_bytes: carved.unreadable_bytes(),
+        };
+        let parser = parser_of(Box::new(carved), &raised)?;
+        Ok((parser, raised, found))
     }
 
     pub(crate) fn from_pyobject(path_or_file_like: Py<PyAny>) -> PyResult<FileOrFileLike> {
@@ -193,4 +230,13 @@ impl FileOrFileLike {
             }
         })
     }
+}
+
+fn parser_of(
+    reader: Box<dyn ReadSeek>,
+    raised: &Raised,
+) -> PyResult<EvtxParser<Box<dyn ReadSeek>>> {
+    EvtxParser::from_read_seek(reader)
+        // What `read()` raised, as it raised it, rather than an `OSError` made of it.
+        .map_err(|error| raised.or(PyEvtxError(error)))
 }

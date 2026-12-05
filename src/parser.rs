@@ -9,14 +9,14 @@ use pyo3_stub_gen::derive::*;
 use evtx_rs::mta::MtaFile;
 use evtx_rs::{AnsiCodec, EvtxParser, ParserSettings};
 
-use crate::file_like::{required_path, FileOrFileLike, Raised, ReadSeek};
+use crate::file_like::{required_path, Carved, FileOrFileLike, Raised, ReadSeek};
 use crate::header::{PyChunkHeader, PyFileHeader};
 use crate::py_err::{py_err_from_mta_error, PyEvtxError};
 use crate::records::{warn_skipped, OutputFormat, PyRecordsIterator};
 
 #[gen_stub_pyclass(module = "evtx._native")]
 #[pyclass(module = "evtx")]
-/// PyEvtxParser(path_or_file_like, number_of_threads=None, ansi_codec=None, validate_checksums=None, separate_json_attributes=None, indent=None, wevt_cache=None, skip_errors=False, recover_records=False, mta=None)
+/// PyEvtxParser(path_or_file_like, number_of_threads=None, ansi_codec=None, validate_checksums=None, separate_json_attributes=None, indent=None, wevt_cache=None, skip_errors=False, recover_records=False, mta=None, carve=False)
 /// --
 ///
 /// Returns an instance of the parser.
@@ -61,6 +61,15 @@ use crate::records::{warn_skipped, OutputFormat, PyRecordsIterator};
 ///         `LocaleMetaData` folder Windows saves next to a log exported with display
 ///         information. Each record then gets a `RenderingInfo` element with its message
 ///         and its level, task, opcode and keyword names, in the file's language.
+///
+///     `carve` (bool, optional): read `path_or_file_like` as raw data, such as a disk image,
+///         unallocated space, a memory dump or a log whose file header is gone, rather than as
+///         a log. Every 64 KiB chunk found in it is parsed as a chunk of a log made of them, in
+///         the order found, with exact copies left out. The scan reads all of the source, with
+///         the GIL released. `carved_chunk_offsets` says where each chunk was found. Finding no
+///         chunk is not an error: there are then no records. With `mta`, a carved record can
+///         get another event's message, as the `.MTA` file finds a message by the record's
+///         position and ID. Off by default.
 pub struct PyEvtxParser {
     pub(crate) inner: Option<EvtxParser<Box<dyn ReadSeek>>>,
     pub(crate) configuration: ParserSettings,
@@ -71,6 +80,8 @@ pub struct PyEvtxParser {
     pub(crate) num_threads: usize,
     /// The file header, as read when the parser was created.
     header: PyFileHeader,
+    /// Where the chunks were found, when they were carved.
+    carved: Option<Carved>,
 }
 
 #[gen_stub_pymethods]
@@ -87,7 +98,8 @@ impl PyEvtxParser {
         wevt_cache=None,
         skip_errors=false,
         recover_records=false,
-        mta=None
+        mta=None,
+        carve=false
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -102,6 +114,7 @@ impl PyEvtxParser {
         skip_errors: bool,
         recover_records: bool,
         mta: Option<Py<PyAny>>,
+        carve: bool,
     ) -> PyResult<Self> {
         let file_or_file_like = FileOrFileLike::from_pyobject(path_or_file_like)?;
 
@@ -151,7 +164,13 @@ impl PyEvtxParser {
             }
         }
 
-        let (parser, raised) = file_or_file_like.into_parser()?;
+        let (parser, raised, carved) = if carve {
+            let (parser, raised, carved) = file_or_file_like.into_carved_parser(py)?;
+            (parser, raised, Some(carved))
+        } else {
+            let (parser, raised) = file_or_file_like.into_parser()?;
+            (parser, raised, None)
+        };
         let parser = parser.with_configuration(configuration.clone());
         let header = PyFileHeader::from(parser.header());
 
@@ -162,6 +181,7 @@ impl PyEvtxParser {
             raised,
             num_threads,
             header,
+            carved,
         })
     }
 
@@ -170,6 +190,23 @@ impl PyEvtxParser {
     #[getter]
     fn header(&self) -> PyFileHeader {
         self.header.clone()
+    }
+
+    /// With `carve=True`, where in the source each carved chunk was found, by chunk number:
+    /// the chunk that `chunks()` gives as `number` n, or that an error names as chunk n, starts
+    /// at `carved_chunk_offsets[n]` in the source. An empty list when no chunk was found, and
+    /// `None` without `carve`.
+    #[getter]
+    fn carved_chunk_offsets(&self) -> Option<Vec<u64>> {
+        self.carved.as_ref().map(|c| c.chunk_offsets.clone())
+    }
+
+    /// With `carve=True`, how many bytes of the source could not be read, and so were not
+    /// searched for chunks: `0` for a source that reads without errors. Each 4 KiB page with a
+    /// byte that can't be read counts. `None` without `carve`.
+    #[getter]
+    fn carved_unreadable_bytes(&self) -> Option<u64> {
+        self.carved.as_ref().map(|c| c.unreadable_bytes)
     }
 
     /// chunks(self, /)

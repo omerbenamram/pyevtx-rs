@@ -8,6 +8,14 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `PyEvtxParser(..., carve=True)` carves EVTX chunks out of raw data, such as a disk image,
+  unallocated space, a memory dump or a log whose file header is gone, and parses them as a
+  log. Copies of a chunk are parsed once. `carved_chunk_offsets` gives where in the input
+  each chunk was found, and `carved_unreadable_bytes` how much of the input could not be
+  read. Both are `None` without `carve`. Finding no chunk gives no records, not an error.
+
 ## [0.16.0 - 2026-12-05]
 
 This release is built on evtx 0.16.1, which fixes many ways a damaged or crafted log could

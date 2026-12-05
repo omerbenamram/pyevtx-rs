@@ -84,6 +84,22 @@ for record in parser.records_json():
         print("recovered", record["event_record_id"])
 ```
 
+### Carving chunks from raw data
+
+A log's records are kept in 64 KiB chunks, and each chunk holds all it needs to be read. `carve=True` reads the input as raw data, such as a disk image, unallocated space, a memory dump or a log whose file header is gone, and parses every chunk found in it. `carved_chunk_offsets` says where in the input each chunk was found, by chunk number, and `carved_unreadable_bytes` how much of the input could not be read.
+
+```python
+from evtx import PyEvtxParser
+
+parser = PyEvtxParser("unallocated.bin", carve=True)
+for number, offset in enumerate(parser.carved_chunk_offsets):
+    print(f"chunk {number} was found at offset {offset}")
+for record in parser.records_json():
+    print(record["event_record_id"])
+```
+
+The chunks are parsed in the order found, starting at the one with the oldest records. A chunk found twice, as in a backup or a shadow copy, is parsed once. Finding no chunk is not an error: `carved_chunk_offsets` is then `[]`, and there are no records. Every other argument works as it does for a log, so `recover_records=True` also gives the deleted records in the carved chunks.
+
 ### Message text from `.MTA` files
 
 A record holds an event ID and its values, not the text Event Viewer shows for it. A log saved from Event Viewer with display information has a `LocaleMetaData` folder next to it, with an `.MTA` file for each language. Pass one as `mta=`, and each record gets a `RenderingInfo` element with its message and its level, task, opcode and keyword names:

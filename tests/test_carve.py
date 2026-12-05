@@ -1,0 +1,164 @@
+from __future__ import annotations
+
+import io
+import os
+from pathlib import Path
+
+import pytest
+
+from evtx import PyEvtxParser
+
+
+HEADER_SIZE = 4096
+CHUNK_SIZE = 65536
+
+
+@pytest.fixture
+def log(small_sample: str) -> bytes:
+    data = Path(small_sample).read_bytes()
+    # One file header and one chunk.
+    assert len(data) == HEADER_SIZE + CHUNK_SIZE
+    return data
+
+
+def chunk_of(log: bytes) -> bytes:
+    return log[HEADER_SIZE:]
+
+
+def noise(size: int) -> bytes:
+    # Random bytes are kept free of the chunk magic by chance, which they hold once in 2**64.
+    return os.urandom(size)
+
+
+def ids(records) -> list[int]:
+    return [record["event_record_id"] for record in records]
+
+
+@pytest.mark.parametrize("with_file_header", [False, True])
+def test_carved_records_are_the_logs_records(tmp_path, log, with_file_header):
+    data = log if with_file_header else chunk_of(log)
+    before = noise(12345)
+    image = before + data + b"\0" * 7777
+    path = tmp_path / "image.bin"
+    path.write_bytes(image)
+
+    parser = PyEvtxParser(str(path), carve=True)
+    offset = len(before) + (HEADER_SIZE if with_file_header else 0)
+    assert parser.carved_chunk_offsets == [offset]
+    assert parser.carved_unreadable_bytes == 0
+    assert list(parser.records_json()) == list(PyEvtxParser(io.BytesIO(log)).records_json())
+
+
+def test_carving_reads_a_file_like_object(log):
+    image = b"\0" * 999 + chunk_of(log) + noise(100)
+    parser = PyEvtxParser(io.BytesIO(image), carve=True)
+    assert parser.carved_chunk_offsets == [999]
+    assert list(parser.records()) == list(PyEvtxParser(io.BytesIO(log)).records())
+
+
+def test_carving_takes_a_path_like(tmp_path, log):
+    path = tmp_path / "image.bin"
+    path.write_bytes(noise(3) + chunk_of(log))
+    assert PyEvtxParser(path, carve=True).carved_chunk_offsets == [3]
+
+
+def test_chunks_map_to_carved_offsets(log):
+    chunk = chunk_of(log)
+    # The same records, with a byte of the slack after them changed: another chunk, so kept.
+    other = bytearray(chunk)
+    other[-1] ^= 0xFF
+    image = noise(17) + chunk + noise(4001) + bytes(other)
+    parser = PyEvtxParser(io.BytesIO(image), carve=True)
+    second = 17 + CHUNK_SIZE + 4001
+    assert parser.carved_chunk_offsets == [17, second]
+    headers = parser.chunks()
+    assert sorted(parser.carved_chunk_offsets[header.number] for header in headers) == [17, second]
+    assert sorted(ids(parser.records())) == sorted(list(range(1, 8)) * 2)
+
+
+def test_exact_copies_are_dropped(log):
+    chunk = chunk_of(log)
+    image = chunk + b"\0" * 513 + chunk + noise(65) + chunk
+    parser = PyEvtxParser(io.BytesIO(image), carve=True)
+    assert parser.carved_chunk_offsets == [0]
+    assert ids(parser.records_json()) == list(range(1, 8))
+
+
+def test_no_chunks_is_no_records(tmp_path):
+    path = tmp_path / "empty.bin"
+    path.write_bytes(noise(200_000))
+    parser = PyEvtxParser(str(path), carve=True)
+    assert parser.carved_chunk_offsets == []
+    assert parser.carved_unreadable_bytes == 0
+    assert parser.chunks() == []
+    parser = PyEvtxParser(str(path), carve=True)
+    assert list(parser.records()) == []
+    assert list(PyEvtxParser(io.BytesIO(b""), carve=True).records_json()) == []
+
+
+def test_without_carve_the_properties_are_none(small_sample):
+    parser = PyEvtxParser(small_sample)
+    assert parser.carved_chunk_offsets is None
+    assert parser.carved_unreadable_bytes is None
+
+
+def test_settings_apply_to_carved_chunks(log):
+    image = noise(11) + chunk_of(log)
+    parser = PyEvtxParser(
+        io.BytesIO(image),
+        carve=True,
+        number_of_threads=1,
+        validate_checksums=True,
+        separate_json_attributes=True,
+        recover_records=True,
+    )
+    expected = PyEvtxParser(
+        io.BytesIO(log),
+        number_of_threads=1,
+        validate_checksums=True,
+        separate_json_attributes=True,
+        recover_records=True,
+    )
+    assert list(parser.records_json()) == list(expected.records_json())
+
+
+def test_a_damaged_carved_chunk_is_skipped_with_skip_errors(log):
+    chunk = bytearray(chunk_of(log))
+    # The first record's BinXML token, in a chunk whose header is still intact.
+    chunk[512 + 24] = 0xFF
+    parser = PyEvtxParser(io.BytesIO(noise(5) + bytes(chunk)), carve=True, skip_errors=True)
+    with pytest.warns(RuntimeWarning, match="record number 1"):
+        assert ids(parser.records()) == list(range(2, 8))
+
+
+def test_an_unreadable_path_raises_oserror(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        PyEvtxParser(str(tmp_path / "missing.bin"), carve=True)
+    # A directory opens on some systems, and none of it reads.
+    with pytest.raises(OSError):
+        PyEvtxParser(str(tmp_path), carve=True)
+
+
+class Raises(io.BytesIO):
+    def read(self, size=-1):
+        raise KeyError("from read")
+
+
+def test_a_file_like_object_that_raises_surfaces_its_exception(log):
+    with pytest.raises(KeyError, match="from read"):
+        PyEvtxParser(Raises(chunk_of(log)), carve=True)
+
+
+class RaisesPartWay(io.BytesIO):
+    """Reads its first 64 KiB, then raises."""
+
+    def read(self, size=-1):
+        if self.tell() >= CHUNK_SIZE:
+            raise ValueError("bad sector of Python's own")
+        return super().read(size)
+
+
+def test_an_exception_part_way_through_the_scan_surfaces(log):
+    image = chunk_of(log) + noise(20 << 20)
+    with pytest.raises(ValueError, match="bad sector of Python's own"):
+        PyEvtxParser(RaisesPartWay(image), carve=True)
