@@ -8,6 +8,15 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Breaking changes
+
+- `WevtCache.render_record_xml` takes the values of the record's template instance whose
+  template is the one being rendered, or of its second instance when none has that template's
+  GUID, as `evtx_dump apply-wevt-cache` does. `template_instance_index` now defaults to `None`,
+  not `0`. This fixes the event data it rendered: the first instance is the record's `System`
+  element's, so every field had a value from there. Pass `template_instance_index=0` for the
+  instance it took before.
+
 ## [0.16.0 - 2026-12-05]
 
 This release is built on evtx 0.16.1, which fixes many ways a damaged or crafted log could
