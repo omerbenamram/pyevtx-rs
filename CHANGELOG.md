@@ -8,14 +8,21 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.17.0 - 2026-12-05]
+
+This release brings two features of evtx 0.16 to Python: carving logs out of raw data, and the
+message text that Event Viewer shows. It also fixes the event data that
+`WevtCache.render_record_xml` rendered, which changes its default output.
+
 ### Breaking changes
 
-- `WevtCache.render_record_xml` takes the values of the record's template instance whose
-  template is the one being rendered, or of its second instance when none has that template's
-  GUID, as `evtx_dump apply-wevt-cache` does. `template_instance_index` now defaults to `None`,
-  not `0`. This fixes the event data it rendered: the first instance is the record's `System`
-  element's, so every field had a value from there. Pass `template_instance_index=0` for the
-  instance it took before.
+- A bug fix that changes the default output of `WevtCache.render_record_xml`. It rendered the
+  event data with the values of the record's first template instance, which is the one of the
+  record's `System` element, so every field had a value from there. It now takes the values of
+  the instance whose template is the one being rendered, or of the second instance when none
+  has that template's GUID, as `evtx_dump apply-wevt-cache` does. `template_instance_index`
+  now defaults to `None`, not `0`. Pass `template_instance_index=0` for the instance it took
+  before.
 
 ### Added
 
