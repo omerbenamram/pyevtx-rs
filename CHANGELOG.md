@@ -8,8 +8,51 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.16.0 - 2026-12-05]
+
+This release is built on evtx 0.16.1, which fixes many ways a damaged or crafted log could
+lose records, render the wrong data or give output that isn't well-formed. It also fixes a
+hang after `fork`, takes paths that aren't UTF-8, and adds a source distribution. Breaking
+changes says what changes in the records.
+
+### Breaking changes
+
+The XML and JSON that `records()` and `records_json()` return, from evtx 0.16
+([its notes](https://github.com/omerbenamram/evtx/releases/tag/v0.16.0) give every change).
+The output for well-formed logs is the same but for the first two points. The others are for
+damaged or crafted records:
+
+- JSON: an array value with one item, of an integer or Bool type, is a number or a bool, as
+  each item of a longer array is. It was a string (`"5"`).
+- JSON: in an `EventData` or `UserData` where a `Data` has a name, a `Data` with text and no
+  name, and the attributes of a `Data` with more than `Name`, are no longer dropped. They are
+  members as any other element is (`"Data":"text"`).
+- JSON: no two members of one object share a key. A repeated name is numbered on until its key
+  is new (`D`, `D_1`, `D_1_1`).
+- A record with an element or attribute name that isn't an XML name (one with a quote, a space,
+  `<`, `>` or `=` in it) fails, where the name was written as it was. So does a record with a
+  value that needs more bytes than its descriptor gives it, which used to render with data that
+  was not its own.
+- XML: a character that XML doesn't allow is `_` in a CDATA section and a processing instruction
+  too, and a reference to an entity XML doesn't define is written as its text (`&amp;name;`).
+- A log whose last chunk is cut off by the end of the file gives the records that fit. They
+  were dropped without an error. A chunk whose string table is damaged gives its records, where
+  it failed as a whole.
+
+### Added
+
+- Releases have a source distribution on PyPI next to the wheels. Until now
+  there were only wheels, so `pip install evtx` failed with "no matching
+  distribution" on a platform without one; it now builds the package there,
+  which needs a Rust compiler. CI builds the sdist, builds a wheel from it
+  alone and runs the tests on that wheel before a release.
+
 ### Changed
 
+- Built on evtx 0.16.1 (it was 0.15.1) and pyo3-file 0.19.0 (it was 0.18.0). evtx no longer
+  depends on `winstructs` or `chrono`, so neither is compiled into the wheels. What evtx 0.16
+  adds (carving chunks out of raw data, event message text from provider binaries) is not in
+  the Python API yet.
 - An exception that a file-like object's `read()` or `seek()` raises now reaches the caller
   as it is: the same exception object, whatever its type. It used to come out as a new
   `OSError` with the message in it (from `PyEvtxParser(...)`), or as a `RuntimeError` that
@@ -23,6 +66,13 @@ and this project adheres to
 - A build from the source distribution uses the dependency versions of the `Cargo.lock` that
   it ships, which are the ones the wheels were built and tested with. It used to resolve the
   newest versions that `Cargo.toml` allows.
+
+- The package no longer says that it supports PyPy. The classifier was there,
+  but no PyPy wheel was ever built or tested. Building on PyPy from the source
+  distribution is untested.
+- CI tests the abi3 wheel on Python 3.11, 3.12, 3.13 and 3.14 as well as 3.10,
+  the version it is built with. Before, a wheel that every Python from 3.10 up
+  installs was tested on 3.10 alone, next to the free-threaded 3.14 wheel.
 
 ### Fixed
 
@@ -77,23 +127,6 @@ and this project adheres to
   path or a directory under it that can't be read, with `errno` and `filename`
   set. A directory that may not be there, such as `C:\Windows\SysWOW64`,
   needs an `os.path.isdir` check or an `except FileNotFoundError` around it.
-
-### Added
-
-- Releases have a source distribution on PyPI next to the wheels. Until now
-  there were only wheels, so `pip install evtx` failed with "no matching
-  distribution" on a platform without one; it now builds the package there,
-  which needs a Rust compiler. CI builds the sdist, builds a wheel from it
-  alone and runs the tests on that wheel before a release.
-
-### Changed
-
-- The package no longer says that it supports PyPy. The classifier was there,
-  but no PyPy wheel was ever built or tested. Building on PyPy from the source
-  distribution is untested.
-- CI tests the abi3 wheel on Python 3.11, 3.12, 3.13 and 3.14 as well as 3.10,
-  the version it is built with. Before, a wheel that every Python from 3.10 up
-  installs was tested on 3.10 alone, next to the free-threaded 3.14 wheel.
 
 ## [0.15.0 - 2026-11-01]
 

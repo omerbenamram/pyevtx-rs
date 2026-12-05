@@ -113,7 +113,8 @@ pub(crate) fn py_err_from_wevt_cache_file_error(
         | E::InvalidMagic { .. }
         | E::UnsupportedVersion { .. }
         | E::UnknownEntryKind { .. }
-        | E::EntryLengthTooLarge { .. } => PyErr::new::<PyValueError, _>(format!("{e}")),
+        | E::EntryLengthTooLarge { .. }
+        | E::InvalidEntry { .. } => PyErr::new::<PyValueError, _>(format!("{e}")),
         E::EntryCountOverflow { .. } => PyErr::new::<PyRuntimeError, _>(format!("{e}")),
         E::Io { .. } => PyErr::new::<PyIOError, _>(format!("{e}")),
     }

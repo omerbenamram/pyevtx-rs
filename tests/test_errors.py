@@ -30,18 +30,17 @@ def test_chunk_error_preserves_physical_index_and_cause(small_sample: str, metho
     assert "42, 61, 64, 4D, 61, 67, 69, 63" in message
 
 
-def test_string_cache_error_identifies_records_and_offset(small_sample: str):
+def test_a_damaged_string_table_does_not_cost_its_chunk_its_records(small_sample: str):
     source = Path(small_sample).read_bytes()
     chunk = bytearray(source[4096 : 4096 + 65536])
     first_id, last_id = struct.unpack_from("<QQ", chunk, 24)
     struct.pack_into("<I", chunk, 128, 65535)
     records = PyEvtxParser(io.BytesIO(source[:4096] + chunk), validate_checksums=False).records()
-    with pytest.raises(RuntimeError) as raised:
-        next(records)
-    message = str(raised.value)
-    assert f"Failed to parse chunk number 0 (record IDs {first_id}..{last_id})" in message
-    assert "Failed to build string cache" in message
-    assert "offset 65535" in message
+    # The chunk failed as a whole ("Failed to build string cache") up to evtx 0.15. Records
+    # name their strings by offset, so they don't need the table.
+    assert [record["event_record_id"] for record in records] == list(
+        range(first_id, last_id + 1)
+    )
 
 
 def test_what_a_file_likes_seek_raises_is_what_the_caller_gets(small_sample: str):
@@ -97,6 +96,9 @@ def test_what_a_file_likes_read_raises_is_what_the_caller_gets(
     chunk = source[_HEADER : _HEADER + _CHUNK]
     data = source[:_HEADER] + chunk * 6
     per_chunk = len(list(PyEvtxParser(io.BytesIO(source)).records()))
+    # No read starts past the end of the log. One does start at the end: the parser looks
+    # there for a last chunk that the end of the file cut off.
+    never = len(data) + 1
 
     def parser(at, **kwargs):
         return PyEvtxParser(
@@ -116,7 +118,7 @@ def test_what_a_file_likes_read_raises_is_what_the_caller_gets(
     # While records are read, with errors skipped or not. Records read before come first,
     # and the exception ends the log: the parser may be anywhere in the file by then.
     for skip_errors in (False, True):
-        log = _RaisingReads(data, len(data), error)
+        log = _RaisingReads(data, never, error)
         records = PyEvtxParser(
             log, number_of_threads=num_threads, skip_errors=skip_errors
         ).records()
@@ -131,11 +133,11 @@ def test_what_a_file_likes_read_raises_is_what_the_caller_gets(
         assert len(got) <= 3 * per_chunk
         if num_threads == 1:
             assert len(got) == 3 * per_chunk
-        log.at = len(data)
+        log.at = never
         assert list(records) == []
 
     # And while chunk headers are read.
-    log = _RaisingReads(data, len(data), error)
+    log = _RaisingReads(data, never, error)
     headers = PyEvtxParser(log, skip_errors=True)
     log.at = _HEADER + 3 * _CHUNK
     with pytest.raises(type(error)) as raised:
