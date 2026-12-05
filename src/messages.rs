@@ -3,7 +3,7 @@
 #![cfg(feature = "wevt_templates")]
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use pyo3::exceptions::{PyTypeError, PyUserWarning};
 use pyo3::prelude::*;
@@ -13,7 +13,8 @@ use pyo3_stub_gen::derive::*;
 use evtx_rs::wevt_templates::messages::{MessageCatalog, MessageCatalogError};
 
 use crate::file_like::{path_from_pyany, required_path};
-use crate::py_err::py_err_from_message_catalog_error;
+use crate::py_err::{py_err_from_message_catalog_error, py_err_from_path_io_err};
+use crate::records::warn;
 
 #[gen_stub_pyclass(module = "evtx._native")]
 #[pyclass(module = "evtx", name = "MessageCatalog", frozen)]
@@ -47,8 +48,8 @@ impl PyMessageCatalog {
         }
     }
 
-    /// The catalog as it is now, without waiting for an `add_` that runs on another thread
-    /// while holding the GIL (or, without the GIL, an attached thread state).
+    /// The catalog as it is now. Waits, detached from Python, for an `add_` that is changing
+    /// it on another thread.
     pub(crate) fn snapshot(&self, py: Python<'_>) -> Arc<MessageCatalog> {
         self.inner
             .lock_py_attached(py)
@@ -56,17 +57,16 @@ impl PyMessageCatalog {
             .clone()
     }
 
-    /// Changes the catalog with `change`, detached from Python, which a catalog of a System32
-    /// copy takes seconds for. Changes from other threads wait for this one.
+    /// Changes the catalog with `change`, detached from Python. Changes from other threads
+    /// wait for this one.
     fn change<T: Send>(
         &self,
         py: Python<'_>,
         change: impl FnOnce(&mut MessageCatalog) -> Result<T, MessageCatalogError> + Send,
     ) -> PyResult<T> {
         py.detach(|| {
-            let mut guard: MutexGuard<'_, Arc<MessageCatalog>> =
-                self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-            change(Arc::make_mut(&mut guard))
+            let mut catalog = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            change(Arc::make_mut(&mut catalog))
         })
         .map_err(py_err_from_message_catalog_error)
     }
@@ -142,11 +142,10 @@ impl PyMessageCatalog {
     ) -> PyResult<usize> {
         let resource_file = required_path(resource_file.bind(py), "resource_file")?;
         let message_files = paths(py, &message_files.unwrap_or_default(), "message_files")?;
+        let resource_file = read(py, &[resource_file])?;
+        let message_files = read(py, &message_files)?;
         self.change(py, |catalog| {
-            let resource_file = read(&resource_file)?;
-            let message_files = read_all(&message_files)?;
-            let message_files: Vec<&[u8]> = message_files.iter().map(Vec::as_slice).collect();
-            catalog.add_provider_files(&resource_file, &message_files)
+            catalog.add_provider_files(&resource_file[0], &slices(&message_files))
         })
     }
 
@@ -167,11 +166,9 @@ impl PyMessageCatalog {
         #[gen_stub(override_type(type_repr = "typing.Sequence[typing.Any]", imports = ("typing")))]
         message_files: Vec<Py<PyAny>>,
     ) -> PyResult<()> {
-        let message_files = paths(py, &message_files, "message_files")?;
+        let message_files = read(py, &paths(py, &message_files, "message_files")?)?;
         self.change(py, |catalog| {
-            let message_files = read_all(&message_files)?;
-            let message_files: Vec<&[u8]> = message_files.iter().map(Vec::as_slice).collect();
-            catalog.add_classic_source(&name, &message_files);
+            catalog.add_classic_source(&name, &slices(&message_files));
             Ok(())
         })
     }
@@ -186,7 +183,8 @@ impl PyMessageCatalog {
     /// and `ValueError` when its strings don't parse.
     fn add_parameter_file(&self, py: Python<'_>, path: Py<PyAny>) -> PyResult<()> {
         let path = required_path(path.bind(py), "path")?;
-        self.change(py, |catalog| catalog.add_parameter_file(&read(&path)?))
+        let file = read(py, &[path])?;
+        self.change(py, |catalog| catalog.add_parameter_file(&file[0]))
     }
 
     /// The number of manifest providers and classic event sources in the catalog.
@@ -214,28 +212,29 @@ fn catalog_from_directory(
 fn paths(py: Python<'_>, files: &[Py<PyAny>], name: &str) -> PyResult<Vec<PathBuf>> {
     files
         .iter()
-        .map(|file| required_path(file.bind(py), name))
-        .collect::<PyResult<_>>()
-        .map_err(|e| {
-            if e.is_instance_of::<PyTypeError>(py) {
+        .map(|file| {
+            path_from_pyany(file.bind(py))?.ok_or_else(|| {
                 PyTypeError::new_err(format!(
                     "{name} must be a list of paths (str, bytes or os.PathLike)"
                 ))
-            } else {
-                e
-            }
+            })
         })
+        .collect()
 }
 
-fn read(path: &Path) -> Result<Vec<u8>, MessageCatalogError> {
-    std::fs::read(path).map_err(|source| MessageCatalogError::Io {
-        path: path.to_path_buf(),
-        source,
+/// The contents of the files at `paths`, read detached from Python, and before the catalog
+/// is held for the change they are for.
+fn read(py: Python<'_>, paths: &[PathBuf]) -> PyResult<Vec<Vec<u8>>> {
+    py.detach(|| {
+        paths
+            .iter()
+            .map(|path| std::fs::read(path).map_err(|e| py_err_from_path_io_err(path, &e)))
+            .collect()
     })
 }
 
-fn read_all(paths: &[PathBuf]) -> Result<Vec<Vec<u8>>, MessageCatalogError> {
-    paths.iter().map(|path| read(path)).collect()
+fn slices(files: &[Vec<u8>]) -> Vec<&[u8]> {
+    files.iter().map(Vec::as_slice).collect()
 }
 
 /// The catalog that the `messages` argument of `PyEvtxParser` is: a `MessageCatalog`, or the
@@ -259,12 +258,7 @@ pub(crate) fn message_catalog_from_pyobject(
             "found no event providers in `{}`: no record gets a message",
             path.display()
         );
-        PyErr::warn(
-            py,
-            &py.get_type::<PyUserWarning>(),
-            &std::ffi::CString::new(message).unwrap_or_default(),
-            1,
-        )?;
+        warn(py, py.get_type::<PyUserWarning>(), message)?;
     }
     Ok(Arc::new(catalog))
 }

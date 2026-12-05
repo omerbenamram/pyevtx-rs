@@ -9,7 +9,7 @@ use std::thread::{self, ThreadId};
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use pyo3::sync::MutexExt;
-use pyo3::types::PyDict;
+use pyo3::types::{PyDict, PyType};
 use pyo3_stub_gen::derive::*;
 
 use evtx_rs::err::EvtxError;
@@ -83,17 +83,20 @@ fn record_to_pydict<'py>(
     Ok(pyrecord)
 }
 
+/// Emits a warning of `category`, as `warnings.warn` does.
+pub(crate) fn warn(py: Python<'_>, category: Bound<'_, PyType>, message: String) -> PyResult<()> {
+    py.import("warnings")?
+        .call_method1("warn", (message, category, 1))?;
+    Ok(())
+}
+
 /// Emits the `RuntimeWarning` that `skip_errors=True` turns `error` into.
 pub(crate) fn warn_skipped(py: Python<'_>, error: &PyErr) -> PyResult<()> {
-    py.import("warnings")?.call_method1(
-        "warn",
-        (
-            format!("Skipping EVTX data: {error}"),
-            py.get_type::<pyo3::exceptions::PyRuntimeWarning>(),
-            1,
-        ),
-    )?;
-    Ok(())
+    warn(
+        py,
+        py.get_type::<pyo3::exceptions::PyRuntimeWarning>(),
+        format!("Skipping EVTX data: {error}"),
+    )
 }
 
 /// A chunk's records, or the panic its parse ended in.

@@ -348,7 +348,8 @@ class PyEvtxParser:
             `MessageCatalog.from_directory(path)` reads it, with its `en-US` strings. Each
             record whose provider is in the catalog gets a `RenderingInfo` element, as with
             `mta`, whose strings win. A path that gives no providers emits a `UserWarning`.
-            Parsing is several times slower with it, as with `mta`.
+            Parsing is several times slower with it, as with `mta`. A path is read again for
+            each parser: for several logs, build one `MessageCatalog`.
     """
     @property
     def header(self) -> FileHeader:

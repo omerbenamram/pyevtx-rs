@@ -18,10 +18,6 @@ from evtx import MessageCatalog, PyEvtxParser
 
 LOG = str(Path(__file__).parent.parent / "samples" / "mta" / "classic.evtx")
 
-EVTX_SAMPLES = os.environ.get("EVTX_SAMPLES")
-needs_evtx_samples = pytest.mark.skipif(
-    not EVTX_SAMPLES, reason="EVTX_SAMPLES names no folder of evtx's samples"
-)
 
 
 def rendering_info(log: str, **kwargs) -> list[dict | None]:
@@ -132,8 +128,11 @@ def test_threads_can_add_to_one_catalog():
 
 @pytest.fixture(scope="module")
 def samples() -> Path:
-    assert EVTX_SAMPLES
-    samples = Path(EVTX_SAMPLES)
+    """evtx's `samples/` folder, which `EVTX_SAMPLES` names. The tests that read it are
+    skipped without it."""
+    if not os.environ.get("EVTX_SAMPLES"):
+        pytest.skip("EVTX_SAMPLES names no folder of evtx's samples")
+    samples = Path(os.environ["EVTX_SAMPLES"])
     # The binaries are in Git LFS, and a checkout without it has a text file for each.
     with open(samples / "dlls" / "adtschema.dll", "rb") as binary:
         if binary.read(2) != b"MZ":
@@ -151,7 +150,6 @@ def mta_rendering_info(samples: Path, sample: str) -> list[dict | None]:
     return rendering_info(str(samples / "mta" / f"{sample}.evtx"), mta=mta)
 
 
-@needs_evtx_samples
 def test_security_messages_match_windows(samples: Path, catalog: MessageCatalog):
     assert catalog.provider_count > 0
     log = str(samples / "mta" / "security-sample.evtx")
@@ -182,7 +180,6 @@ def test_security_messages_match_windows(samples: Path, catalog: MessageCatalog)
     assert all("%%" in message for message in differ)
 
 
-@needs_evtx_samples
 def test_messages_takes_the_path_of_a_folder(samples: Path, catalog: MessageCatalog):
     log = str(samples / "mta" / "security-sample.evtx")
     with warnings.catch_warnings():
@@ -194,14 +191,12 @@ def test_messages_takes_the_path_of_a_folder(samples: Path, catalog: MessageCata
     assert "<RenderingInfo" in record["data"]
 
 
-@needs_evtx_samples
 def test_mta_strings_win(samples: Path, catalog: MessageCatalog):
     log = str(samples / "mta" / "security-sample.evtx")
     mta = samples / "mta" / "LocaleMetaData" / "security-sample_1033.MTA"
     assert rendering_info(log, mta=mta, messages=catalog) == rendering_info(log, mta=mta)
 
 
-@needs_evtx_samples
 def test_service_control_manager_names_match_windows(samples: Path, catalog: MessageCatalog):
     """The Service Control Manager's events have qualifiers and get no opcode, as Windows
     gives them."""
@@ -219,7 +214,6 @@ def test_service_control_manager_names_match_windows(samples: Path, catalog: Mes
     assert compared > 0
 
 
-@needs_evtx_samples
 def test_a_single_binary_and_locales(samples: Path):
     catalog = MessageCatalog()
     catalog.add_path(samples / "dlls" / "adtschema.dll")
@@ -235,7 +229,6 @@ def test_a_single_binary_and_locales(samples: Path):
     assert rendering_info(log, messages=by_files) == rendering_info(log, messages=catalog)
 
 
-@needs_evtx_samples
 def test_a_parser_keeps_the_catalog_as_it_was(samples: Path):
     catalog = MessageCatalog()
     log = str(samples / "mta" / "security-sample.evtx")
