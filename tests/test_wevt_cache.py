@@ -123,7 +123,8 @@ SERVICE_INSTALLED = """<?xml version="1.0" encoding="utf-8"?>
 
 @pytest.fixture
 def services_cache(tmp_path: Path, repo_root: Path) -> WevtCache:
-    """A cache of `services.exe`'s templates, written as a `.wevtcache` file with one entry."""
+    """A cache of `services.exe`'s templates, written as a `.wevtcache` file with one entry:
+    version 1 of the format, which evtx's `wevt_templates::wevtcache` documents."""
     crim = (repo_root / "tests" / "fixtures" / "services_wevt_template.bin").read_bytes()
     path = tmp_path / "services.wevtcache"
     entry = bytes([1]) + len(crim).to_bytes(8, "little") + crim
@@ -146,7 +147,13 @@ def test_render_record_xml_uses_the_event_data_instance(services_cache: WevtCach
 
     # An index still picks that instance, whatever its template.
     system_values = services_cache.render_record_xml(sample, 52, template_instance_index=0, template_guid=template_guid)
-    assert "Microsoft Tunnel Miniport Adapter Driver" not in system_values
+    # The record's level and event ID, where the service's name and start type belong.
+    assert '<Data Name="ServiceName">4</Data>' in system_values
+    assert '<Data Name="StartType">7045</Data>' in system_values
+
+    # A template that the cache doesn't have is a `KeyError`, as in `render_template_xml`.
+    with pytest.raises(KeyError, match="not found"):
+        services_cache.render_record_xml(sample, 52, template_guid="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
 
     with pytest.raises(ValueError, match="no TemplateInstance at index 2"):
         services_cache.render_record_xml(sample, 52, template_instance_index=2, template_guid=template_guid)

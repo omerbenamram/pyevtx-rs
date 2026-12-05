@@ -253,6 +253,16 @@ impl PyWevtCache {
             ));
         };
 
+        // Before the log is read: a template the cache doesn't have is a `KeyError`, whatever
+        // the record holds.
+        let temp = self
+            .temps_by_guid
+            .get(&template_guid)
+            .cloned()
+            .ok_or_else(|| {
+                PyErr::new::<PyKeyError, _>(format!("template GUID `{}` not found", template_guid))
+            })?;
+
         // Extract substitution values from the record.
         let file_or_file_like = FileOrFileLike::from_pyobject(evtx_path_or_file_like)?;
 
@@ -302,17 +312,6 @@ impl PyWevtCache {
                             ))
                         })?,
                 };
-
-                let temp = self
-                    .temps_by_guid
-                    .get(&template_guid)
-                    .cloned()
-                    .ok_or_else(|| {
-                        PyErr::new::<PyKeyError, _>(format!(
-                            "template GUID `{}` not found",
-                            template_guid
-                        ))
-                    })?;
 
                 return Ok(render_temp_to_xml_with_values(
                     temp.as_slice(),

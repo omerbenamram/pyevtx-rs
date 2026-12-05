@@ -8,13 +8,13 @@ and this project adheres to
 
 ## [Unreleased]
 
-### Fixed
+### Breaking changes
 
-- `WevtCache.render_record_xml` rendered a template with the values of the record's first
-  template instance, which is its `System` element's, so every field of the event data was
-  wrong. By default it now takes the values of the instance whose template is the one being
-  rendered, and raises `ValueError` when the record has none. `template_instance_index` now
-  defaults to `None`; an index given still picks that instance.
+- `WevtCache.render_record_xml` takes the values of the record's template instance whose
+  template is the one being rendered, and raises `ValueError` when the record has none.
+  `template_instance_index` now defaults to `None`, not `0`. This fixes the event data it
+  rendered: the first instance is the record's `System` element's, so every field had a value
+  from there. Pass `template_instance_index=0` for the instance it took before.
 
 ## [0.16.0 - 2026-12-05]
 
