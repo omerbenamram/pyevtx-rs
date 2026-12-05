@@ -35,6 +35,13 @@ def iterate_parser(path: str) -> list[str]:
     return [str(record["data"]) for record in PyEvtxParser(path)]
 
 
+def carved_offsets(path: Path) -> tuple[int, ...]:
+    parser = PyEvtxParser(path, carve=True)
+    unreadable: int | None = parser.carved_unreadable_bytes
+    assert unreadable is not None
+    return parser.carved_chunk_offsets or ()
+
+
 def with_messages(path: Path, binaries: Path) -> list[str]:
     catalog = MessageCatalog.from_directory(binaries, locale="en-US")
     catalog.add_path(binaries / "services.exe")

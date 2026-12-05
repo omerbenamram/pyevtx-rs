@@ -104,7 +104,8 @@ pub struct PyChunkHeader {
     /// The chunk's number in the file.
     #[pyo3(get)]
     number: u64,
-    /// Where the chunk starts in the file.
+    /// Where the chunk starts in the file. With `carve=True`, where it was found in the
+    /// source.
     #[pyo3(get)]
     offset: u64,
     #[pyo3(get)]
@@ -144,15 +145,19 @@ pub struct PyChunkHeader {
 }
 
 impl PyChunkHeader {
-    /// The header of `chunk`, which the parser read, so that it knows its number.
-    pub(crate) fn new(chunk: &EvtxChunkData) -> Self {
+    /// The header of `chunk`, which the parser read, so that it knows its number. For a
+    /// carved chunk, `carved_offsets` says where each chunk was found, by number.
+    pub(crate) fn new(chunk: &EvtxChunkData, carved_offsets: Option<&[u64]>) -> Self {
         let number = chunk
             .number
             .expect("the parser numbers the chunks it reads");
         let header = &chunk.header;
         PyChunkHeader {
             number,
-            offset: HEADER_BLOCK_SIZE + number * CHUNK_SIZE,
+            offset: match carved_offsets {
+                Some(offsets) => offsets[number as usize],
+                None => HEADER_BLOCK_SIZE + number * CHUNK_SIZE,
+            },
             first_event_record_number: header.first_event_record_number,
             last_event_record_number: header.last_event_record_number,
             first_event_record_id: header.first_event_record_id,

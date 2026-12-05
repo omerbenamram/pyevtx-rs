@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use pyo3::prelude::*;
+use pyo3::types::PyTuple;
 use pyo3::{
     exceptions::PyNotImplementedError, exceptions::PyRuntimeError, exceptions::PyValueError,
 };
@@ -9,14 +10,14 @@ use pyo3_stub_gen::derive::*;
 use evtx_rs::mta::MtaFile;
 use evtx_rs::{AnsiCodec, EvtxParser, ParserSettings};
 
-use crate::file_like::{required_path, FileOrFileLike, Raised, ReadSeek};
+use crate::file_like::{required_path, Carved, FileOrFileLike, Raised, ReadSeek};
 use crate::header::{PyChunkHeader, PyFileHeader};
 use crate::py_err::{py_err_from_mta_error, PyEvtxError};
 use crate::records::{warn_skipped, OutputFormat, PyRecordsIterator};
 
 #[gen_stub_pyclass(module = "evtx._native")]
 #[pyclass(module = "evtx")]
-/// PyEvtxParser(path_or_file_like, number_of_threads=None, ansi_codec=None, validate_checksums=None, separate_json_attributes=None, indent=None, wevt_cache=None, skip_errors=False, recover_records=False, mta=None, messages=None)
+/// PyEvtxParser(path_or_file_like, number_of_threads=None, ansi_codec=None, validate_checksums=None, separate_json_attributes=None, indent=None, wevt_cache=None, skip_errors=False, recover_records=False, mta=None, carve=False, messages=None)
 /// --
 ///
 /// Returns an instance of the parser.
@@ -62,6 +63,17 @@ use crate::records::{warn_skipped, OutputFormat, PyRecordsIterator};
 ///         information. Each record then gets a `RenderingInfo` element with its message
 ///         and its level, task, opcode and keyword names, in the file's language.
 ///
+///     `carve` (bool, optional): read `path_or_file_like` as raw data, such as a disk image,
+///         unallocated space, a memory dump or a log whose file header is gone, rather than as
+///         a log. Every 64 KiB chunk found in it is parsed as a chunk of a log made of them, in
+///         the order found, with exact copies left out. The scan reads all of the source, with
+///         the GIL released, and Ctrl-C stops it. `carved_chunk_offsets` says where each chunk
+///         was found. Finding no chunk is not an error: there are then no records. A part of a
+///         path that can't be read, such as a bad sector, is passed over and counted in
+///         `carved_unreadable_bytes`; a file-like object that raises ends the carving with its
+///         exception. With `mta`, a carved record can get another event's message, as the
+///         `.MTA` file finds a message by the record's position and ID. Off by default.
+///
 ///     `messages` (MessageCatalog, str, bytes or `os.PathLike`, optional): event messages from
 ///         provider binaries copied off a Windows system, as a `MessageCatalog` or the path of
 ///         a folder of them, such as a copy of `C:\Windows\System32`, which is read as
@@ -80,6 +92,10 @@ pub struct PyEvtxParser {
     pub(crate) num_threads: usize,
     /// The file header, as read when the parser was created.
     header: PyFileHeader,
+    /// Where the chunks were found, when they were carved.
+    carved: Option<Carved>,
+    /// The offsets of `carved`, as Python gets them: made once, not at each read of them.
+    carved_chunk_offsets: Option<Py<PyTuple>>,
 }
 
 #[gen_stub_pymethods]
@@ -97,6 +113,7 @@ impl PyEvtxParser {
         skip_errors=false,
         recover_records=false,
         mta=None,
+        carve=false,
         messages=None
     ))]
     #[allow(clippy::too_many_arguments)]
@@ -112,6 +129,7 @@ impl PyEvtxParser {
         skip_errors: bool,
         recover_records: bool,
         mta: Option<Py<PyAny>>,
+        carve: bool,
         messages: Option<Py<PyAny>>,
     ) -> PyResult<Self> {
         let file_or_file_like = FileOrFileLike::from_pyobject(path_or_file_like)?;
@@ -162,7 +180,13 @@ impl PyEvtxParser {
             }
         }
 
-        let (parser, raised) = file_or_file_like.into_parser()?;
+        let (parser, raised, carved) = if carve {
+            let (parser, raised, carved) = file_or_file_like.into_carved_parser(py)?;
+            (parser, raised, Some(carved))
+        } else {
+            let (parser, raised) = file_or_file_like.into_parser()?;
+            (parser, raised, None)
+        };
 
         // Last, after everything that can fail quickly: a folder of binaries takes seconds
         // to read.
@@ -192,14 +216,41 @@ impl PyEvtxParser {
             raised,
             num_threads,
             header,
+            carved_chunk_offsets: match &carved {
+                Some(carved) => Some(PyTuple::new(py, &carved.chunk_offsets)?.unbind()),
+                None => None,
+            },
+            carved,
         })
     }
 
     /// The log's file header, as read when the parser was created: its version, flags, chunk
-    /// numbers and next record ID, and whether its CRC32 matches.
+    /// numbers and next record ID, and whether its CRC32 matches. With `carve=True` it is not
+    /// read from the source, even when the source has one: it is the header of the log made of
+    /// the carved chunks, with their count and the next record ID after theirs.
     #[getter]
     fn header(&self) -> PyFileHeader {
         self.header.clone()
+    }
+
+    /// With `carve=True`, where in the source each carved chunk was found, by chunk number:
+    /// the chunk that an error names as chunk n starts at `carved_chunk_offsets[n]` in the
+    /// source, which is also the `offset` that `chunks()` gives it. An empty tuple when no chunk
+    /// was found, and `None` without `carve`.
+    #[getter]
+    #[gen_stub(override_return_type(type_repr = "typing.Optional[builtins.tuple[builtins.int, ...]]", imports = ("typing", "builtins")))]
+    fn carved_chunk_offsets(&self, py: Python<'_>) -> Option<Py<PyTuple>> {
+        self.carved_chunk_offsets
+            .as_ref()
+            .map(|offsets| offsets.clone_ref(py))
+    }
+
+    /// With `carve=True`, how many bytes of the source could not be read, and so were not
+    /// searched for chunks: `0` for a source that reads without errors. Each 4 KiB page with a
+    /// byte that can't be read counts. `None` without `carve`.
+    #[getter]
+    fn carved_unreadable_bytes(&self) -> Option<u64> {
+        self.carved.as_ref().map(|c| c.unreadable_bytes)
     }
 
     /// chunks(self, /)
@@ -223,6 +274,7 @@ impl PyEvtxParser {
         let mut headers = vec![];
         let mut errors = vec![];
         let raised = &self.raised;
+        let carved_offsets = self.carved.as_ref().map(|c| c.chunk_offsets.as_slice());
         let mut read_raised = None;
         py.detach(|| {
             for chunk in raised.watch(parser.chunks()) {
@@ -233,7 +285,7 @@ impl PyEvtxParser {
                         read_raised = Some(raised);
                         break;
                     }
-                    Ok(Ok(chunk)) => headers.push(PyChunkHeader::new(&chunk)),
+                    Ok(Ok(chunk)) => headers.push(PyChunkHeader::new(&chunk, carved_offsets)),
                     Ok(Err(error)) => {
                         errors.push(PyErr::from(PyEvtxError(error)));
                         if !skip_errors {
