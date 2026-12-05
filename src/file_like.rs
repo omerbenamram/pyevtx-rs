@@ -10,6 +10,7 @@ use crate::py_err::PyEvtxError;
 
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 pub(crate) trait ReadSeek: Read + Seek + Send + Sync + 'static {}
@@ -61,6 +62,19 @@ impl Raised {
         })
     }
 
+    /// Lets Python handle its signals, such as Ctrl-C. Fails when a handler raises, now or
+    /// at an earlier call, and keeps what it raised.
+    fn check_signals(&self) -> io::Result<()> {
+        if self.slot().is_none() {
+            // Not while the slot is held: this waits for the GIL.
+            match Python::attach(|py| py.check_signals()) {
+                Ok(()) => return Ok(()),
+                Err(raised) => *self.slot() = Some(raised),
+            }
+        }
+        Err(io::Error::other("a signal handler raised an exception"))
+    }
+
     fn io<T>(&self, operation: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
         if self.slot().is_some() {
             return Err(io::Error::other("the file-like object raised an exception"));
@@ -98,35 +112,22 @@ impl Seek for Watched {
     }
 }
 
-/// How much of a source is read between two checks for a signal, such as Ctrl-C.
-const SIGNAL_CHECK_EVERY: usize = 64 << 20;
-
-/// A source that is read whole with the GIL released, as carving reads it: now and then it
-/// lets Python handle its signals, and what a handler raises (a `KeyboardInterrupt`) is kept
-/// in `raised` like an exception of a file-like object, and ends the reading.
+/// A source that is read whole with the GIL released, as carving scans it: while `scanning`,
+/// each read first lets Python handle its signals, and what a handler raises (a
+/// `KeyboardInterrupt`) is kept in `raised` like an exception of a file-like object, and fails
+/// every read after it.
 struct Interruptible<R> {
     source: R,
     raised: Raised,
-    /// The bytes read since the last check.
-    unchecked: usize,
+    scanning: Arc<AtomicBool>,
 }
 
 impl<R: Read> Read for Interruptible<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let Interruptible {
-            source,
-            raised,
-            unchecked,
-        } = self;
-        raised.io(|| {
-            if *unchecked >= SIGNAL_CHECK_EVERY {
-                *unchecked = 0;
-                Python::attach(|py| py.check_signals()).map_err(io::Error::other)?;
-            }
-            let read = source.read(buf)?;
-            *unchecked += read;
-            Ok(read)
-        })
+        if self.scanning.load(Ordering::Relaxed) {
+            self.raised.check_signals()?;
+        }
+        self.source.read(buf)
     }
 }
 
@@ -225,12 +226,14 @@ impl FileOrFileLike {
         py: Python<'_>,
     ) -> PyResult<(EvtxParser<Box<dyn ReadSeek>>, Raised, Carved)> {
         let (reader, raised) = self.into_reader()?;
+        let scanning = Arc::new(AtomicBool::new(true));
         let reader = Interruptible {
             source: reader,
             raised: raised.clone(),
-            unchecked: 0,
+            scanning: scanning.clone(),
         };
         let carved = py.detach(|| CarvedEvtx::new(reader));
+        scanning.store(false, Ordering::Relaxed);
         // What `read()` raised, even when the scan went on past it as past a bad sector.
         if let Some(error) = raised.take() {
             return Err(error);

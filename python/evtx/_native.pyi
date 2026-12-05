@@ -251,9 +251,8 @@ class PyEvtxParser:
             was found. Finding no chunk is not an error: there are then no records. A part of a
             path that can't be read, such as a bad sector, is passed over and counted in
             `carved_unreadable_bytes`; a file-like object that raises ends the carving with its
-            exception. With `mta`, a carved record can
-            get another event's message, as the `.MTA` file finds a message by the record's
-            position and ID. Off by default.
+            exception. With `mta`, a carved record can get another event's message, as the
+            `.MTA` file finds a message by the record's position and ID. Off by default.
     """
     @property
     def header(self) -> FileHeader:
@@ -264,12 +263,12 @@ class PyEvtxParser:
         the carved chunks, with their count and the next record ID after theirs.
         """
     @property
-    def carved_chunk_offsets(self) -> typing.Optional[builtins.list[builtins.int]]:
+    def carved_chunk_offsets(self) -> typing.Optional[builtins.tuple[builtins.int, ...]]:
         r"""
         With `carve=True`, where in the source each carved chunk was found, by chunk number:
         the chunk that an error names as chunk n starts at `carved_chunk_offsets[n]` in the
-        source, which is also the `offset` that `chunks()` gives it. An empty list when no chunk was found, and
-        `None` without `carve`.
+        source, which is also the `offset` that `chunks()` gives it. An empty tuple when no chunk
+        was found, and `None` without `carve`.
         """
     @property
     def carved_unreadable_bytes(self) -> typing.Optional[builtins.int]:

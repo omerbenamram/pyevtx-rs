@@ -145,15 +145,19 @@ pub struct PyChunkHeader {
 }
 
 impl PyChunkHeader {
-    /// The header of `chunk`, which the parser read, so that it knows its number.
-    pub(crate) fn new(chunk: &EvtxChunkData) -> Self {
+    /// The header of `chunk`, which the parser read, so that it knows its number. For a
+    /// carved chunk, `carved_offsets` says where each chunk was found, by number.
+    pub(crate) fn new(chunk: &EvtxChunkData, carved_offsets: Option<&[u64]>) -> Self {
         let number = chunk
             .number
             .expect("the parser numbers the chunks it reads");
         let header = &chunk.header;
         PyChunkHeader {
             number,
-            offset: HEADER_BLOCK_SIZE + number * CHUNK_SIZE,
+            offset: match carved_offsets {
+                Some(offsets) => offsets[number as usize],
+                None => HEADER_BLOCK_SIZE + number * CHUNK_SIZE,
+            },
             first_event_record_number: header.first_event_record_number,
             last_event_record_number: header.last_event_record_number,
             first_event_record_id: header.first_event_record_id,
@@ -168,17 +172,6 @@ impl PyChunkHeader {
             header_checksum_valid: chunk.validate_header_checksum(),
             events_checksum_valid: chunk.validate_data_checksum(),
         }
-    }
-}
-
-impl PyChunkHeader {
-    /// Says where a carved chunk was found, which is not where a log would hold it.
-    pub(crate) fn found_at(&mut self, offset: u64) {
-        self.offset = offset;
-    }
-
-    pub(crate) fn number(&self) -> u64 {
-        self.number
     }
 }
 

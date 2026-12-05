@@ -98,7 +98,7 @@ for record in parser.records_json():
     print(record["event_record_id"])
 ```
 
-The chunks are parsed in the order found, starting at the one with the oldest records. A chunk found twice, as in a backup or a shadow copy, is parsed once. Finding no chunk is not an error: `carved_chunk_offsets` is then `[]`, and there are no records. Every other argument works as it does for a log, so `recover_records=True` also gives the deleted records in the carved chunks.
+The chunks are parsed in the order found, starting at the one with the oldest records. A chunk found twice, as in a backup or a shadow copy, is parsed once. Finding no chunk is not an error: `carved_chunk_offsets` is then empty, and there are no records. Every other argument works as it does for a log, so `recover_records=True` also gives the deleted records in the carved chunks.
 
 ### Message text from `.MTA` files
 

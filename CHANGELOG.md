@@ -12,7 +12,7 @@ and this project adheres to
 
 - `PyEvtxParser(..., carve=True)` carves EVTX chunks out of raw data, such as a disk image,
   unallocated space, a memory dump or a log whose file header is gone, and parses them as a
-  log. Copies of a chunk are parsed once. `carved_chunk_offsets` gives where in the input
+  log. Copies of a chunk are parsed once. `carved_chunk_offsets` is a tuple of where in the input
   each chunk was found, and `carved_unreadable_bytes` how much of the input could not be
   read. Both are `None` without `carve`. The `offset` of a header from `chunks()` is where its
   chunk was found, and `header` describes the log made of the carved chunks. Finding no chunk

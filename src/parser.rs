@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use pyo3::prelude::*;
+use pyo3::types::PyTuple;
 use pyo3::{
     exceptions::PyNotImplementedError, exceptions::PyRuntimeError, exceptions::PyValueError,
 };
@@ -70,9 +71,8 @@ use crate::records::{warn_skipped, OutputFormat, PyRecordsIterator};
 ///         was found. Finding no chunk is not an error: there are then no records. A part of a
 ///         path that can't be read, such as a bad sector, is passed over and counted in
 ///         `carved_unreadable_bytes`; a file-like object that raises ends the carving with its
-///         exception. With `mta`, a carved record can
-///         get another event's message, as the `.MTA` file finds a message by the record's
-///         position and ID. Off by default.
+///         exception. With `mta`, a carved record can get another event's message, as the
+///         `.MTA` file finds a message by the record's position and ID. Off by default.
 pub struct PyEvtxParser {
     pub(crate) inner: Option<EvtxParser<Box<dyn ReadSeek>>>,
     pub(crate) configuration: ParserSettings,
@@ -85,6 +85,8 @@ pub struct PyEvtxParser {
     header: PyFileHeader,
     /// Where the chunks were found, when they were carved.
     carved: Option<Carved>,
+    /// The offsets of `carved`, as Python gets them: made once, not at each read of them.
+    carved_chunk_offsets: Option<Py<PyTuple>>,
 }
 
 #[gen_stub_pymethods]
@@ -184,6 +186,10 @@ impl PyEvtxParser {
             raised,
             num_threads,
             header,
+            carved_chunk_offsets: match &carved {
+                Some(carved) => Some(PyTuple::new(py, &carved.chunk_offsets)?.unbind()),
+                None => None,
+            },
             carved,
         })
     }
@@ -199,11 +205,14 @@ impl PyEvtxParser {
 
     /// With `carve=True`, where in the source each carved chunk was found, by chunk number:
     /// the chunk that an error names as chunk n starts at `carved_chunk_offsets[n]` in the
-    /// source, which is also the `offset` that `chunks()` gives it. An empty list when no chunk was found, and
-    /// `None` without `carve`.
+    /// source, which is also the `offset` that `chunks()` gives it. An empty tuple when no chunk
+    /// was found, and `None` without `carve`.
     #[getter]
-    fn carved_chunk_offsets(&self) -> Option<Vec<u64>> {
-        self.carved.as_ref().map(|c| c.chunk_offsets.clone())
+    #[gen_stub(override_return_type(type_repr = "typing.Optional[builtins.tuple[builtins.int, ...]]", imports = ("typing", "builtins")))]
+    fn carved_chunk_offsets(&self, py: Python<'_>) -> Option<Py<PyTuple>> {
+        self.carved_chunk_offsets
+            .as_ref()
+            .map(|offsets| offsets.clone_ref(py))
     }
 
     /// With `carve=True`, how many bytes of the source could not be read, and so were not
@@ -235,6 +244,7 @@ impl PyEvtxParser {
         let mut headers = vec![];
         let mut errors = vec![];
         let raised = &self.raised;
+        let carved_offsets = self.carved.as_ref().map(|c| c.chunk_offsets.as_slice());
         let mut read_raised = None;
         py.detach(|| {
             for chunk in raised.watch(parser.chunks()) {
@@ -245,7 +255,7 @@ impl PyEvtxParser {
                         read_raised = Some(raised);
                         break;
                     }
-                    Ok(Ok(chunk)) => headers.push(PyChunkHeader::new(&chunk)),
+                    Ok(Ok(chunk)) => headers.push(PyChunkHeader::new(&chunk, carved_offsets)),
                     Ok(Err(error)) => {
                         errors.push(PyErr::from(PyEvtxError(error)));
                         if !skip_errors {
@@ -256,13 +266,6 @@ impl PyEvtxParser {
             }
         });
         self.inner = Some(parser.with_configuration(self.configuration.clone()));
-        if let Some(carved) = &self.carved {
-            for header in &mut headers {
-                if let Some(&offset) = carved.chunk_offsets.get(header.number() as usize) {
-                    header.found_at(offset);
-                }
-            }
-        }
         if let Some(raised) = read_raised {
             return Err(raised);
         }

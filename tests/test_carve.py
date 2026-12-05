@@ -48,7 +48,7 @@ def test_carved_records_are_the_logs_records(tmp_path, log, with_file_header):
 
     parser = PyEvtxParser(str(path), carve=True)
     offset = len(before) + (HEADER_SIZE if with_file_header else 0)
-    assert parser.carved_chunk_offsets == [offset]
+    assert parser.carved_chunk_offsets == (offset,)
     assert parser.carved_unreadable_bytes == 0
     assert list(parser.records_json()) == list(PyEvtxParser(io.BytesIO(log)).records_json())
 
@@ -56,14 +56,14 @@ def test_carved_records_are_the_logs_records(tmp_path, log, with_file_header):
 def test_carving_reads_a_file_like_object(log):
     image = b"\0" * 999 + chunk_of(log) + noise(100)
     parser = PyEvtxParser(io.BytesIO(image), carve=True)
-    assert parser.carved_chunk_offsets == [999]
+    assert parser.carved_chunk_offsets == (999,)
     assert list(parser.records()) == list(PyEvtxParser(io.BytesIO(log)).records())
 
 
 def test_carving_takes_a_path_like(tmp_path, log):
     path = tmp_path / "image.bin"
     path.write_bytes(noise(3) + chunk_of(log))
-    assert PyEvtxParser(path, carve=True).carved_chunk_offsets == [3]
+    assert PyEvtxParser(path, carve=True).carved_chunk_offsets == (3,)
 
 
 def test_chunks_map_to_carved_offsets(log):
@@ -74,7 +74,7 @@ def test_chunks_map_to_carved_offsets(log):
     image = noise(17) + chunk + noise(4001) + bytes(other)
     parser = PyEvtxParser(io.BytesIO(image), carve=True)
     second = 17 + CHUNK_SIZE + 4001
-    assert parser.carved_chunk_offsets == [17, second]
+    assert parser.carved_chunk_offsets == (17, second)
     headers = parser.chunks()
     assert sorted(parser.carved_chunk_offsets[header.number] for header in headers) == [17, second]
     # A header's offset is where its chunk was found, not where a log would hold it.
@@ -86,7 +86,7 @@ def test_exact_copies_are_dropped(log):
     chunk = chunk_of(log)
     image = chunk + b"\0" * 513 + chunk + noise(65) + chunk
     parser = PyEvtxParser(io.BytesIO(image), carve=True)
-    assert parser.carved_chunk_offsets == [0]
+    assert parser.carved_chunk_offsets == (0,)
     assert ids(parser.records_json()) == list(range(1, 8))
 
 
@@ -94,10 +94,9 @@ def test_no_chunks_is_no_records(tmp_path):
     path = tmp_path / "empty.bin"
     path.write_bytes(noise(200_000))
     parser = PyEvtxParser(str(path), carve=True)
-    assert parser.carved_chunk_offsets == []
+    assert parser.carved_chunk_offsets == ()
     assert parser.carved_unreadable_bytes == 0
     assert parser.chunks() == []
-    parser = PyEvtxParser(str(path), carve=True)
     assert list(parser.records()) == []
     assert list(PyEvtxParser(io.BytesIO(b""), carve=True).records_json()) == []
 
@@ -142,29 +141,24 @@ def test_a_missing_path_raises(tmp_path):
         PyEvtxParser(str(tmp_path / "missing.bin"), carve=True)
 
 
-class Raises(io.BytesIO):
-    def read(self, size=-1):
-        raise KeyError("from read")
+class RaisesFrom(io.BytesIO):
+    """Reads its first `at` bytes, then raises `error`."""
 
-
-def test_a_file_like_object_that_raises_surfaces_its_exception(log):
-    with pytest.raises(KeyError, match="from read"):
-        PyEvtxParser(Raises(chunk_of(log)), carve=True)
-
-
-class RaisesPartWay(io.BytesIO):
-    """Reads its first 64 KiB, then raises."""
+    def __init__(self, data: bytes, at: int, error: Exception):
+        super().__init__(data)
+        self.at, self.error = at, error
 
     def read(self, size=-1):
-        if self.tell() >= CHUNK_SIZE:
-            raise ValueError("bad sector of Python's own")
+        if self.tell() >= self.at:
+            raise self.error
         return super().read(size)
 
 
-def test_an_exception_part_way_through_the_scan_surfaces(log):
+@pytest.mark.parametrize("at", [0, CHUNK_SIZE], ids=["at once", "part way through the scan"])
+def test_a_file_like_object_that_raises_surfaces_its_exception(log, at):
     image = chunk_of(log) + noise(20 << 20)
-    with pytest.raises(ValueError, match="bad sector of Python's own"):
-        PyEvtxParser(RaisesPartWay(image), carve=True)
+    with pytest.raises(KeyError, match="from read"):
+        PyEvtxParser(RaisesFrom(image, at, KeyError("from read")), carve=True)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs a signal sent from a thread, and a sparse file")
