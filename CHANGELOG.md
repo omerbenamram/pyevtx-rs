@@ -19,8 +19,8 @@ changes says what changes in the records.
 
 The XML and JSON that `records()` and `records_json()` return, from evtx 0.16
 ([its notes](https://github.com/omerbenamram/evtx/releases/tag/v0.16.0) give every change).
-The output for well-formed logs is the same but for the first two points. The others are for
-damaged or crafted records:
+The output for every sample log is the same as before. These are the changes most likely to
+reach a caller, and the linked notes have the rest:
 
 - JSON: an array value with one item, of an integer or Bool type, is a number or a bool, as
   each item of a longer array is. It was a string (`"5"`).
@@ -35,9 +35,14 @@ damaged or crafted records:
   was not its own.
 - XML: a character that XML doesn't allow is `_` in a CDATA section and a processing instruction
   too, and a reference to an entity XML doesn't define is written as its text (`&amp;name;`).
-- A log whose last chunk is cut off by the end of the file gives the records that fit. They
-  were dropped without an error. A chunk whose string table is damaged gives its records, where
-  it failed as a whole.
+- A log whose last chunk is cut off by the end of the file (an interrupted copy) gives the
+  records of that chunk that fit, which were dropped without an error. The record that the end
+  of the file cuts into then raises `RuntimeError`, where iteration used to end quietly before
+  the chunk: use `skip_errors=True` to get a `RuntimeWarning` for it. `chunks()` lists the
+  cut-off chunk too, and `validate_checksums=True` fails it as a whole.
+- A chunk whose string table is damaged gives its records, where it failed as a whole.
+- An element that depends on a BinXML value with nothing in it is left out, as one that
+  depends on a NULL value is.
 
 ### Added
 
@@ -50,7 +55,7 @@ damaged or crafted records:
 ### Changed
 
 - Built on evtx 0.16.1 (it was 0.15.1) and pyo3-file 0.19.0 (it was 0.18.0). evtx no longer
-  depends on `winstructs` or `chrono`, so neither is compiled into the wheels. What evtx 0.16
+  depends on `winstructs`, so it is not compiled into the wheels. What evtx 0.16
   adds (carving chunks out of raw data, event message text from provider binaries) is not in
   the Python API yet.
 - An exception that a file-like object's `read()` or `seek()` raises now reaches the caller
@@ -76,6 +81,10 @@ damaged or crafted records:
 
 ### Fixed
 
+- A read that fails while a chunk is read (a disk that can't be read, a file-like object that
+  returns more bytes than it was asked for) raises `OSError`, as one that fails while the
+  parser is created does. It raised `RuntimeError`, so `skip_errors=True` skipped it like a
+  damaged record and the log just looked shorter.
 - Parsing in a forked child process hung forever once the parent had created a
   parser: a `multiprocessing` pool with the fork start method (the default on
   Linux before Python 3.14) never returned. 0.15.0 parses chunks on rayon's

@@ -59,9 +59,10 @@ impl From<PyEvtxError> for PyErr {
         let message = error_message(&err.0);
         match err.0 {
             EvtxError::FailedToParseChunk { source, .. } => match *source {
-                // This upstream variant does not expose the IO error through source().
-                ChunkError::FailedToSeekToChunk(io) => {
-                    io_error_with_message(&io, format!("{message}: {io}"))
+                // The file failed, not the log in it: an `OSError`, which `skip_errors`
+                // doesn't skip.
+                ChunkError::FailedToSeekToChunk(io) | ChunkError::FailedToReadChunk(io) => {
+                    io_error_with_message(&io, message)
                 }
                 _ => PyRuntimeError::new_err(message),
             },

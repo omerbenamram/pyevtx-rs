@@ -145,6 +145,22 @@ def test_what_a_file_likes_read_raises_is_what_the_caller_gets(
     assert raised.value is error
 
 
+@pytest.mark.parametrize("skip_errors", [False, True])
+def test_a_read_that_fails_while_a_chunk_is_read_is_an_oserror(small_sample, skip_errors):
+    # It was a RuntimeError, as a chunk that doesn't parse is, so `skip_errors=True` skipped a
+    # file that can't be read as it skips a damaged record.
+    class TooManyBytes(io.BytesIO):
+        def read(self, size=-1):
+            data = super().read(size)
+            return data + b"x" * 10 if self.tell() > _HEADER + _CHUNK else data
+
+    source = Path(small_sample).read_bytes()
+    log = TooManyBytes(source[:_HEADER] + source[_HEADER : _HEADER + _CHUNK] * 3)
+    records = PyEvtxParser(log, number_of_threads=1, skip_errors=skip_errors).records()
+    with pytest.raises(OSError, match="Failed to read chunk: read.* returned .* bytes"):
+        list(records)
+
+
 def test_an_interrupted_read_is_tried_again(small_sample):
     # `InterruptedError` is the one exception a read is tried again after.
     class Interrupted(io.BytesIO):
