@@ -41,7 +41,13 @@ pub(crate) fn py_err_from_path_io_err(path: &std::path::Path, e: &io::Error) -> 
             // Without Rust's " (os error 2)", which Python's `[Errno 2]` already says.
             let message = e.to_string();
             let strerror = message.split(" (os error").next().unwrap_or(&message);
-            PyOSError::new_err((errno, strerror.to_string(), path.as_os_str().to_os_string()))
+            let (strerror, filename) = (strerror.to_string(), path.as_os_str().to_os_string());
+            // On Windows the code is a Windows error, which Python maps to the errno when
+            // it is given as `winerror`: the missing path of error 3 is `ENOENT`, not errno 3.
+            #[cfg(windows)]
+            return PyOSError::new_err((0, strerror, filename, errno));
+            #[cfg(not(windows))]
+            PyOSError::new_err((errno, strerror, filename))
         }
         None => io_error_with_message(e, format!("{}: {}", path.display(), e)),
     }
