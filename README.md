@@ -251,7 +251,6 @@ cache = WevtCache.load("/path/to/wevt_cache.wevtcache")
 xml = cache.render_record_xml(
     "/path/to/log.evtx",
     record_id=12345,
-    template_instance_index=0,
     # Provide one of:
     template_guid="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
     # OR:

@@ -8,14 +8,20 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.17.0 - 2026-12-05]
+
+This release brings two features of evtx 0.16 to Python: carving logs out of raw data, and the
+message text that Event Viewer shows. It also fixes the event data that
+`WevtCache.render_record_xml` rendered, which changes its default output.
+
 ### Breaking changes
 
-- `WevtCache.render_record_xml` takes the values of the record's template instance whose
-  template is the one being rendered, or of its second instance when none has that template's
-  GUID, as `evtx_dump apply-wevt-cache` does. `template_instance_index` now defaults to `None`,
-  not `0`. This fixes the event data it rendered: the first instance is the record's `System`
-  element's, so every field had a value from there. Pass `template_instance_index=0` for the
-  instance it took before.
+- `WevtCache.render_record_xml` rendered the event data with the values of the record's first
+  template instance. That instance belongs to the record's `System` element, so every field
+  showed a `System` value. It now takes the values of the instance that has the GUID of the
+  template being rendered, or of the second instance when none has it, as
+  `evtx_dump apply-wevt-cache` does. `template_instance_index` now defaults to `None`, not
+  `0`. Pass `template_instance_index=0` for the instance it took before.
 
 ### Added
 
@@ -38,11 +44,11 @@ and this project adheres to
 
 ### Fixed
 
-- On Windows, an `OSError` that names a path (from `WevtCache.add_dll` and `add_dir`, and from
-  `MessageCatalog`) took the Windows error code for its `errno`. So a folder whose parent is
-  missing raised `ProcessLookupError`, and a file that can't be opened for lack of rights
-  an `OSError` with `errno` 5. The code is now the exception's `winerror`, and Python gives it
-  the matching `errno` and class, such as `FileNotFoundError` and `PermissionError`.
+- On Windows, an `OSError` that names a path (from `WevtCache.add_dll` and `add_dir`) took
+  the Windows error code for its `errno`. So a folder whose parent is missing raised
+  `ProcessLookupError`, and a file that the user has no right to open raised an `OSError`
+  with `errno` 5. The code is now the exception's `winerror`, and Python gives it the
+  matching `errno` and class, such as `FileNotFoundError` and `PermissionError`.
 
 ## [0.16.0 - 2026-12-05]
 
