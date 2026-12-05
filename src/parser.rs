@@ -68,6 +68,7 @@ use crate::records::{warn_skipped, OutputFormat, PyRecordsIterator};
 ///         `MessageCatalog.from_directory(path)` reads it, with its `en-US` strings. Each
 ///         record whose provider is in the catalog gets a `RenderingInfo` element, as with
 ///         `mta`, whose strings win. A path that gives no providers emits a `UserWarning`.
+///         Parsing is several times slower with it, as with `mta`.
 pub struct PyEvtxParser {
     pub(crate) inner: Option<EvtxParser<Box<dyn ReadSeek>>>,
     pub(crate) configuration: ParserSettings,
@@ -144,22 +145,6 @@ impl PyEvtxParser {
             configuration = configuration.mta(Some(Arc::new(mta)));
         }
 
-        if let Some(messages) = messages {
-            #[cfg(feature = "wevt_templates")]
-            {
-                let catalog = crate::messages::message_catalog_from_pyobject(messages.bind(py))?;
-                configuration = configuration.messages(Some(catalog));
-            }
-
-            #[cfg(not(feature = "wevt_templates"))]
-            {
-                let _ = messages;
-                return Err(PyErr::new::<PyNotImplementedError, _>(
-                    "Event messages are not enabled in this build (compile with `wevt_templates`)",
-                ));
-            }
-        }
-
         if let Some(wevt_cache) = wevt_cache {
             #[cfg(feature = "wevt_templates")]
             {
@@ -177,6 +162,25 @@ impl PyEvtxParser {
         }
 
         let (parser, raised) = file_or_file_like.into_parser()?;
+
+        // Last, after everything that can fail quickly: a folder of binaries takes seconds
+        // to read.
+        if let Some(messages) = messages {
+            #[cfg(feature = "wevt_templates")]
+            {
+                let catalog = crate::messages::message_catalog_from_pyobject(messages.bind(py))?;
+                configuration = configuration.messages(Some(catalog));
+            }
+
+            #[cfg(not(feature = "wevt_templates"))]
+            {
+                let _ = messages;
+                return Err(PyErr::new::<PyNotImplementedError, _>(
+                    "Event messages are not enabled in this build (compile with `wevt_templates`)",
+                ));
+            }
+        }
+
         let parser = parser.with_configuration(configuration.clone());
         let header = PyFileHeader::from(parser.header());
 

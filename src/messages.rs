@@ -28,7 +28,8 @@ use crate::py_err::py_err_from_message_catalog_error;
 ///
 /// `MessageCatalog()` is empty. Fill it with `add_path()` and the other `add_` methods, or
 /// build one with `MessageCatalog.from_directory()`. A parser that has the catalog keeps the
-/// catalog as it was then: what is added later reaches only the parsers created after.
+/// catalog as it was then: what is added later reaches only the parsers created after. So
+/// adding to a catalog that a parser still has copies the catalog first: fill it before use.
 ///
 /// Example:
 ///     >>> catalog = MessageCatalog.from_directory("System32")
@@ -81,7 +82,7 @@ impl PyMessageCatalog {
 
     #[staticmethod]
     #[pyo3(signature = (path, locale=None))]
-    /// from_directory(path, locale=None, /)
+    /// from_directory(path, locale=None)
     /// --
     ///
     /// A catalog of a copy of a Windows binaries folder, such as `C:\Windows\System32`, as
@@ -96,7 +97,7 @@ impl PyMessageCatalog {
     }
 
     #[pyo3(signature = (path, locale=None))]
-    /// add_path(self, path, locale=None, /)
+    /// add_path(self, path, locale=None)
     /// --
     ///
     /// Adds a folder of binaries, or a single binary.
@@ -120,7 +121,7 @@ impl PyMessageCatalog {
     }
 
     #[pyo3(signature = (resource_file, message_files=None))]
-    /// add_provider_files(self, resource_file, message_files=None, /)
+    /// add_provider_files(self, resource_file, message_files=None)
     /// --
     ///
     /// Adds the manifest providers of `resource_file`, the path of a binary with a
@@ -149,7 +150,7 @@ impl PyMessageCatalog {
         })
     }
 
-    /// add_classic_source(self, name, message_files, /)
+    /// add_classic_source(self, name, message_files)
     /// --
     ///
     /// Adds a classic event source: an event log provider without a manifest, matched by the
@@ -175,7 +176,7 @@ impl PyMessageCatalog {
         })
     }
 
-    /// add_parameter_file(self, path, /)
+    /// add_parameter_file(self, path)
     /// --
     ///
     /// Adds a parameter message file, a binary whose strings replace `%%<id>` in messages and

@@ -107,7 +107,7 @@ print(catalog.provider_count)
 parser = PyEvtxParser("Security.evtx", messages=catalog)
 ```
 
-Each record whose provider is in the catalog gets the same `RenderingInfo` element as with `mta=`. When both are given, the `.MTA` file's strings win. Reading a whole System32 copy reads hundreds of megabytes, so build the catalog once and give it to each parser. `add_path()` adds another folder or a single binary, `add_classic_source()` an event source without a manifest, and `add_parameter_file()` a file such as `msobjs.dll`, whose strings replace the `%%1793` kind of insert. A parser keeps the catalog as it was when it was created.
+Each record whose provider is in the catalog gets the same `RenderingInfo` element as with `mta=`. When both are given, the `.MTA` file's strings win. With either, parsing is several times slower, since each record's message is put together. Reading a whole System32 copy reads hundreds of megabytes, so build the catalog once and give it to each parser. `add_path()` adds another folder or a single binary, `add_classic_source()` an event source without a manifest, and `add_parameter_file()` a file such as `msobjs.dll`, whose strings replace the `%%1793` kind of insert. A parser keeps the catalog as it was when it was created.
 
 ### File and chunk headers
 

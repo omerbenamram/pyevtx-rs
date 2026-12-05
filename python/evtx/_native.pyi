@@ -192,7 +192,8 @@ class MessageCatalog:
     
     `MessageCatalog()` is empty. Fill it with `add_path()` and the other `add_` methods, or
     build one with `MessageCatalog.from_directory()`. A parser that has the catalog keeps the
-    catalog as it was then: what is added later reaches only the parsers created after.
+    catalog as it was then: what is added later reaches only the parsers created after. So
+    adding to a catalog that a parser still has copies the catalog first: fill it before use.
     
     Example:
         >>> catalog = MessageCatalog.from_directory("System32")
@@ -208,7 +209,7 @@ class MessageCatalog:
     @staticmethod
     def from_directory(path: typing.Any, locale: typing.Optional[builtins.str] = None) -> MessageCatalog:
         r"""
-        from_directory(path, locale=None, /)
+        from_directory(path, locale=None)
         --
         
         A catalog of a copy of a Windows binaries folder, such as `C:\Windows\System32`, as
@@ -216,7 +217,7 @@ class MessageCatalog:
         """
     def add_path(self, path: typing.Any, locale: typing.Optional[builtins.str] = None) -> None:
         r"""
-        add_path(self, path, locale=None, /)
+        add_path(self, path, locale=None)
         --
         
         Adds a folder of binaries, or a single binary.
@@ -237,7 +238,7 @@ class MessageCatalog:
         """
     def add_provider_files(self, resource_file: typing.Any, message_files: typing.Optional[typing.Sequence[typing.Any]] = None) -> builtins.int:
         r"""
-        add_provider_files(self, resource_file, message_files=None, /)
+        add_provider_files(self, resource_file, message_files=None)
         --
         
         Adds the manifest providers of `resource_file`, the path of a binary with a
@@ -252,7 +253,7 @@ class MessageCatalog:
         """
     def add_classic_source(self, name: builtins.str, message_files: typing.Sequence[typing.Any]) -> None:
         r"""
-        add_classic_source(self, name, message_files, /)
+        add_classic_source(self, name, message_files)
         --
         
         Adds a classic event source: an event log provider without a manifest, matched by the
@@ -265,7 +266,7 @@ class MessageCatalog:
         """
     def add_parameter_file(self, path: typing.Any) -> None:
         r"""
-        add_parameter_file(self, path, /)
+        add_parameter_file(self, path)
         --
         
         Adds a parameter message file, a binary whose strings replace `%%<id>` in messages and
@@ -347,6 +348,7 @@ class PyEvtxParser:
             `MessageCatalog.from_directory(path)` reads it, with its `en-US` strings. Each
             record whose provider is in the catalog gets a `RenderingInfo` element, as with
             `mta`, whose strings win. A path that gives no providers emits a `UserWarning`.
+            Parsing is several times slower with it, as with `mta`.
     """
     @property
     def header(self) -> FileHeader:
