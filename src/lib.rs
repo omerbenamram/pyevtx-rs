@@ -11,6 +11,8 @@ mod py_err;
 mod records;
 
 #[cfg(feature = "wevt_templates")]
+mod messages;
+#[cfg(feature = "wevt_templates")]
 mod wevt_cache;
 #[cfg(feature = "wevt_templates")]
 mod wevt_manifest;
@@ -27,6 +29,8 @@ fn evtx(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<crate::header::PyChunkHeader>()?;
     #[cfg(feature = "wevt_templates")]
     m.add_class::<crate::wevt_cache::PyWevtCache>()?;
+    #[cfg(feature = "wevt_templates")]
+    m.add_class::<crate::messages::PyMessageCatalog>()?;
     #[cfg(feature = "wevt_templates")]
     {
         m.add_class::<crate::wevt_manifest::PyWevtManifest>()?;

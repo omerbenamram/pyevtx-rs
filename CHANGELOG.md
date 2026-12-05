@@ -8,6 +8,17 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `MessageCatalog` and `PyEvtxParser(..., messages=...)` add the message text that Event Viewer
+  shows to each record, from provider binaries copied off a Windows system (their
+  `WEVT_TEMPLATE` manifests and message tables, with their `.mui` files). Each record whose
+  provider is in the catalog gets a `RenderingInfo` element with its message and its level,
+  task, opcode and keyword names, as with `mta=`, whose strings win. `messages=` takes a
+  `MessageCatalog` or the path of a folder of binaries, such as a copy of
+  `C:\Windows\System32`. A path that gives no providers emits a `UserWarning`. Building a
+  catalog releases the GIL. This is evtx's `evtx_dump --messages`.
+
 ## [0.16.0 - 2026-12-05]
 
 This release is built on evtx 0.16.1, which fixes many ways a damaged or crafted log could

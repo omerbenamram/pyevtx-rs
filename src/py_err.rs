@@ -89,6 +89,23 @@ impl From<PyEvtxError> for PyErr {
     }
 }
 
+/// A file that can't be read raises `OSError` (`FileNotFoundError` when it is missing), and one
+/// that can't be parsed `ValueError`.
+#[cfg(feature = "wevt_templates")]
+pub(crate) fn py_err_from_message_catalog_error(
+    e: evtx_rs::wevt_templates::messages::MessageCatalogError,
+) -> PyErr {
+    use evtx_rs::wevt_templates::messages::MessageCatalogError;
+
+    match &e {
+        MessageCatalogError::Io { path, source } => py_err_from_path_io_err(path, source),
+        // Named, so that a variant a new evtx adds is sorted here by hand.
+        MessageCatalogError::Pe(_)
+        | MessageCatalogError::Manifest(_)
+        | MessageCatalogError::MessageTable(_) => PyValueError::new_err(error_message(&e)),
+    }
+}
+
 #[cfg(feature = "wevt_templates")]
 pub(crate) fn py_err_from_wevt_cache_error(e: evtx_rs::wevt_templates::WevtCacheError) -> PyErr {
     use evtx_rs::wevt_templates::WevtCacheError;

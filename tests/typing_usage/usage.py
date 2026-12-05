@@ -6,7 +6,7 @@ from pathlib import Path
 
 from typing import Any
 
-from evtx import PyEvtxParser, PyRecordsIterator
+from evtx import MessageCatalog, PyEvtxParser, PyRecordsIterator
 
 
 def record_ids(path: Path) -> list[int]:
@@ -33,3 +33,11 @@ def first_xml(path: str) -> str:
 def iterate_parser(path: str) -> list[str]:
     # Iterating the parser itself gives the XML records.
     return [str(record["data"]) for record in PyEvtxParser(path)]
+
+
+def with_messages(path: Path, binaries: Path) -> list[str]:
+    catalog = MessageCatalog.from_directory(binaries, locale="en-US")
+    catalog.add_path(binaries / "services.exe")
+    providers: int = catalog.provider_count
+    assert providers >= 0
+    return [record["data"] for record in PyEvtxParser(path, messages=catalog).records_json()]

@@ -16,7 +16,7 @@ use crate::records::{warn_skipped, OutputFormat, PyRecordsIterator};
 
 #[gen_stub_pyclass(module = "evtx._native")]
 #[pyclass(module = "evtx")]
-/// PyEvtxParser(path_or_file_like, number_of_threads=None, ansi_codec=None, validate_checksums=None, separate_json_attributes=None, indent=None, wevt_cache=None, skip_errors=False, recover_records=False, mta=None)
+/// PyEvtxParser(path_or_file_like, number_of_threads=None, ansi_codec=None, validate_checksums=None, separate_json_attributes=None, indent=None, wevt_cache=None, skip_errors=False, recover_records=False, mta=None, messages=None)
 /// --
 ///
 /// Returns an instance of the parser.
@@ -61,6 +61,13 @@ use crate::records::{warn_skipped, OutputFormat, PyRecordsIterator};
 ///         `LocaleMetaData` folder Windows saves next to a log exported with display
 ///         information. Each record then gets a `RenderingInfo` element with its message
 ///         and its level, task, opcode and keyword names, in the file's language.
+///
+///     `messages` (MessageCatalog, str, bytes or `os.PathLike`, optional): event messages from
+///         provider binaries copied off a Windows system, as a `MessageCatalog` or the path of
+///         a folder of them, such as a copy of `C:\Windows\System32`, which is read as
+///         `MessageCatalog.from_directory(path)` reads it, with its `en-US` strings. Each
+///         record whose provider is in the catalog gets a `RenderingInfo` element, as with
+///         `mta`, whose strings win. A path that gives no providers emits a `UserWarning`.
 pub struct PyEvtxParser {
     pub(crate) inner: Option<EvtxParser<Box<dyn ReadSeek>>>,
     pub(crate) configuration: ParserSettings,
@@ -87,7 +94,8 @@ impl PyEvtxParser {
         wevt_cache=None,
         skip_errors=false,
         recover_records=false,
-        mta=None
+        mta=None,
+        messages=None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -102,6 +110,7 @@ impl PyEvtxParser {
         skip_errors: bool,
         recover_records: bool,
         mta: Option<Py<PyAny>>,
+        messages: Option<Py<PyAny>>,
     ) -> PyResult<Self> {
         let file_or_file_like = FileOrFileLike::from_pyobject(path_or_file_like)?;
 
@@ -133,6 +142,22 @@ impl PyEvtxParser {
             let path = required_path(mta.bind(py), "mta")?;
             let mta = MtaFile::from_path(path).map_err(py_err_from_mta_error)?;
             configuration = configuration.mta(Some(Arc::new(mta)));
+        }
+
+        if let Some(messages) = messages {
+            #[cfg(feature = "wevt_templates")]
+            {
+                let catalog = crate::messages::message_catalog_from_pyobject(messages.bind(py))?;
+                configuration = configuration.messages(Some(catalog));
+            }
+
+            #[cfg(not(feature = "wevt_templates"))]
+            {
+                let _ = messages;
+                return Err(PyErr::new::<PyNotImplementedError, _>(
+                    "Event messages are not enabled in this build (compile with `wevt_templates`)",
+                ));
+            }
         }
 
         if let Some(wevt_cache) = wevt_cache {

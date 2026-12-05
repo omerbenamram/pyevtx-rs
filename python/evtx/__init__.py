@@ -75,9 +75,9 @@ __all__ = [
 
 try:
     # Optional feature: offline WEVT template cache support.
-    from ._native import WevtCache
+    from ._native import MessageCatalog, WevtCache
 
-    __all__.append("WevtCache")
+    __all__ += ["MessageCatalog", "WevtCache"]
 except Exception:
     # Built without wevt_templates support (or extension not yet built).
     pass
