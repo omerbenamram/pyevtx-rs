@@ -86,7 +86,7 @@ for record in parser.records_json():
 
 ### Carving chunks from raw data
 
-A log's records are kept in 64 KiB chunks, and each chunk holds all it needs to be read. `carve=True` reads the input as raw data, such as a disk image, unallocated space, a memory dump or a log whose file header is gone, and parses every chunk found in it. `carved_chunk_offsets` says where in the input each chunk was found, by chunk number, and `carved_unreadable_bytes` how much of the input could not be read. The `offset` of each header that `chunks()` returns is where that chunk was found too. `header` is not read from the input: it describes the log made of the carved chunks.
+A log's records are kept in 64 KiB chunks, and each chunk holds all it needs to be read. `carve=True` reads the input as raw data, such as a disk image, unallocated space, a memory dump or a log whose file header is gone, and parses every chunk found in it. For physical chunk `n`, `carved_chunk_offsets[n]` gives its byte offset in the source. `carved_unreadable_bytes` counts bytes the parser could not read. A chunk assembled from isolated records has no single source offset, so its `ChunkHeader.offset` is `None` and it has no entry in `carved_chunk_offsets`. The parser generates `header` for the carved log.
 
 ```python
 from evtx import PyEvtxParser
@@ -98,7 +98,7 @@ for record in parser.records_json():
     print(record["event_record_id"])
 ```
 
-The chunks are parsed in the order found, starting at the one with the oldest records. A chunk found twice, as in a backup or a shadow copy, is parsed once. Finding no chunk is not an error: `carved_chunk_offsets` is then empty, and there are no records. Every other argument works as it does for a log, so `recover_records=True` also gives the deleted records in the carved chunks.
+The chunks are parsed in the order found, starting at the one with the oldest records. A chunk found twice, as in a backup or a shadow copy, is parsed once. An empty `carved_chunk_offsets` tuple means no physical chunks were found. Every other argument works as it does for a log, so `recover_records=True` also gives the deleted records in the carved chunks.
 
 ### Message text from `.MTA` files
 

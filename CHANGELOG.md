@@ -8,6 +8,13 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Breaking changes
+
+- The return type of `ChunkHeader.offset` now allows `None`. Physical chunks still
+  report their byte offsets, including zero. When a carved chunk has no entry in
+  `carved_chunk_offsets`, `chunks()` gives it `offset=None`. Check for `None` before
+  using the offset to seek in the source.
+
 ## [0.17.0 - 2026-12-05]
 
 This release brings two features of evtx 0.16 to Python: carving logs out of raw data, and the

@@ -67,8 +67,8 @@ use crate::records::{warn_skipped, OutputFormat, PyRecordsIterator};
 ///         unallocated space, a memory dump or a log whose file header is gone, rather than as
 ///         a log. Every 64 KiB chunk found in it is parsed as a chunk of a log made of them, in
 ///         the order found, with exact copies left out. The scan reads all of the source, with
-///         the GIL released, and Ctrl-C stops it. `carved_chunk_offsets` says where each chunk
-///         was found. Finding no chunk is not an error: there are then no records. A part of a
+///         the GIL released, and Ctrl-C stops it. `carved_chunk_offsets` lists the offsets
+///         of physical chunks. Finding no chunk is not an error. A part of a
 ///         path that can't be read, such as a bad sector, is passed over and counted in
 ///         `carved_unreadable_bytes`; a file-like object that raises ends the carving with its
 ///         exception. With `mta`, a carved record can get another event's message, as the
@@ -233,10 +233,10 @@ impl PyEvtxParser {
         self.header.clone()
     }
 
-    /// With `carve=True`, where in the source each carved chunk was found, by chunk number:
-    /// the chunk that an error names as chunk n starts at `carved_chunk_offsets[n]` in the
-    /// source, which is also the `offset` that `chunks()` gives it. An empty tuple when no chunk
-    /// was found, and `None` without `carve`.
+    /// For physical chunk `n`, as numbered in errors, `carved_chunk_offsets[n]`
+    /// is its byte offset in the source. Chunks assembled from isolated records
+    /// follow the physical chunks and have no entry here. An empty tuple means
+    /// no physical chunks were found. Without `carve` this is `None`.
     #[getter]
     #[gen_stub(override_return_type(type_repr = "typing.Optional[builtins.tuple[builtins.int, ...]]", imports = ("typing", "builtins")))]
     fn carved_chunk_offsets(&self, py: Python<'_>) -> Option<Py<PyTuple>> {
@@ -256,9 +256,10 @@ impl PyEvtxParser {
     /// chunks(self, /)
     /// --
     ///
-    /// Returns the header of each chunk, without parsing its records: its number and offset in
-    /// the file, its record numbers and IDs, its flags, and whether its header's and records'
-    /// CRC32s match. Use it before `records()` or `records_json()`, which use up the parser.
+    /// Returns headers without parsing records. Each gives the chunk number, source
+    /// offset, record numbers and IDs, flags and checksum results. The offset is `None`
+    /// for a chunk assembled from isolated records. Call this before `records()` or
+    /// `records_json()`, which use up the parser.
     ///
     /// The chunks come in the order the records iterators read them, from the one that holds
     /// the oldest records, so a log that has wrapped around starts in the middle of the file.
