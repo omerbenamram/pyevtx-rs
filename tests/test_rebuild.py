@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
@@ -54,6 +55,17 @@ def test_repeated_inputs_and_partial_result(small_sample, tmp_path):
     report, files = evtx.rebuild_to_memory(from_raw=missing)
     assert report["incomplete"] and report["inputs"][0]["error"]
     assert files == {}
+
+
+def test_output_errors_keep_the_os_error_and_report(small_sample, tmp_path):
+    output = tmp_path / "file"
+    output.write_bytes(b"keep me")
+    with pytest.raises(FileExistsError) as failure:
+        evtx.rebuild(from_log=small_sample, output=output)
+    assert failure.value.errno == errno.EEXIST
+    assert failure.value.filename == str(output)
+    assert failure.value.report["incomplete"]
+    assert output.read_bytes() == b"keep me"
 
 
 def test_overwrite_is_opt_in(small_sample, tmp_path):
@@ -166,7 +178,7 @@ def test_invalid_inputs_do_not_create_output(small_sample, tmp_path, monkeypatch
         evtx.rebuild(output=output, from_log=[], from_raw=iter(()))
     with pytest.raises(TypeError, match="from_raw"):
         evtx.rebuild(output=output, from_raw=[small_sample, 1])
-    with pytest.raises(TypeError, match="from_log"):
+    with pytest.raises(TypeError, match="from_log.*rebuild_to_memory"):
         evtx.rebuild(output=output, from_log=io.BytesIO())
     with pytest.raises(TypeError, match="output"):
         evtx.rebuild(output=42, from_log=small_sample)

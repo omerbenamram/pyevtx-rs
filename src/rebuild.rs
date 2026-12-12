@@ -1,8 +1,8 @@
 //! Rebuild EVTX logs on disk or in memory with the same report as `evtx_dump rebuild`.
 
 use std::fs::File;
-use std::io;
-use std::path::PathBuf;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use evtx_rs::carve::{CarveOptions, CarvedEvtx};
@@ -10,14 +10,14 @@ use evtx_rs::rebuild::{
     CarveInput, EvtxInput, MemoryFile, OnExisting, OutputDir, Rebuild, RebuildError,
     RebuildErrorKind, RebuildReport,
 };
-use pyo3::exceptions::{PyFileExistsError, PyOSError, PyRuntimeError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyOSError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 use pyo3_stub_gen::derive::{gen_stub_pyfunction, gen_type_alias_from_python};
 
-use crate::file_like::{path_from_pyany, required_path, FileOrFileLike};
+use crate::file_like::{path_from_pyany, required_path, FileOrFileLike, Raised};
 use crate::parser::resolve_ansi_codec;
-use crate::py_err::error_message;
+use crate::py_err::{error_message, py_err_from_path_io_err};
 
 type Output<'py> = (Bound<'py, PyDict>, Bound<'py, PyDict>);
 
@@ -150,7 +150,9 @@ fn sources(
         }
         if obj.hasattr("read")? {
             if !memory {
-                return Err(invalid());
+                return Err(PyTypeError::new_err(format!(
+                    "{name} requires paths on disk. Pass streams to rebuild_to_memory"
+                )));
             }
             return FileOrFileLike::from_pyobject(obj.clone().unbind()).map(Some);
         }
@@ -212,6 +214,23 @@ fn carve_options(cache: Option<Py<PyAny>>) -> PyResult<(CarveOptions, Option<Pat
     }
 }
 
+// A rebuild can spend hours reading raw images outside Python. Check for
+// Ctrl-C on each block. All its readers stop at the first Python exception.
+struct Interruptible<'a, R>(R, &'a Raised);
+
+impl<R: Read> Read for Interruptible<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.1.check_signals()?;
+        self.0.read(buf)
+    }
+}
+
+impl<R: Seek> Seek for Interruptible<'_, R> {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.0.seek(pos)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run<'py>(
     py: Python<'py>,
@@ -241,81 +260,89 @@ fn run<'py>(
     }
     let codec = resolve_ansi_codec(ansi_codec)?;
     let (options, cache_path) = carve_options(wevt_cache)?;
-    // A raw input uses a closure for the carve options. Rebuild protects
-    // EvtxInput::from_path automatically, but it can't see inside closures.
+    // The writer cannot see paths opened inside our interruptible readers.
     let dir = dir.map(|dir| {
-        let paths = raw.iter().filter_map(|input| match input {
+        let paths = logs.iter().chain(&raw).filter_map(|input| match input {
             FileOrFileLike::File(path) => Some(path),
             FileOrFileLike::FileLike(_) => None,
         });
         dir.protect(paths).protect(cache_path)
     });
 
+    // Rust reports identify inputs with UTF-8 labels. Retain the original
+    // filename only when that label cannot be the path itself.
+    let mut filenames = Vec::new();
+    let mut label_for = |path: &Path| match path.to_str() {
+        Some(name) => name.to_owned(),
+        None => {
+            let label = format!("{path:?}");
+            filenames.push((label.clone(), path.to_owned()));
+            label
+        }
+    };
     // Rebuild contains non-Send readers, so construct it on this side of detach.
     let result = py.detach(move || {
+        let raised = &Raised::default();
         let mut rebuild = Rebuild::new()
             .threads(threads(number_of_threads))
             .recover_records(recover_records)
             .validate_checksums(validate_checksums)
             .ansi_codec(codec);
-        let mut streams = Vec::new();
         for (i, input) in logs.into_iter().enumerate() {
             rebuild = rebuild.evtx(match input {
-                FileOrFileLike::File(path) => EvtxInput::from_path(path),
-                stream => {
-                    let (reader, raised) = stream.into_reader()?;
-                    streams.push(raised);
-                    EvtxInput::from_reader(format!("from_log[{i}]"), reader)
-                }
+                FileOrFileLike::File(path) => EvtxInput::open_with(label_for(&path), move || {
+                    Ok(Interruptible(File::open(&path)?, raised))
+                }),
+                stream => EvtxInput::from_reader(
+                    format!("from_log[{i}]"),
+                    Interruptible(stream.into_reader(raised)?, raised),
+                ),
             });
         }
         for (i, input) in raw.into_iter().enumerate() {
             let options = options.clone();
-            rebuild = rebuild.carve(match input {
-                FileOrFileLike::File(path) => {
-                    CarveInput::from_fn(path.display().to_string(), move || {
-                        CarvedEvtx::with_options(File::open(path)?, options)
-                    })
-                }
-                stream => {
-                    let (reader, raised) = stream.into_reader()?;
-                    streams.push(raised);
-                    CarveInput::from_fn(format!("from_raw[{i}]"), move || {
-                        CarvedEvtx::with_options(reader, options)
-                    })
-                }
-            });
+            let label = match &input {
+                FileOrFileLike::File(path) => label_for(path),
+                FileOrFileLike::FileLike(_) => format!("from_raw[{i}]"),
+            };
+            rebuild = rebuild.carve(CarveInput::from_fn(label, move || {
+                let reader = Interruptible(input.into_reader(raised)?, raised);
+                CarvedEvtx::with_options(reader, options)
+            }));
         }
         let result = match dir {
             Some(dir) => rebuild.write_to(&dir).map(|report| (report, Vec::new())),
             None => rebuild.write_to_memory().map(|out| (out.report, out.files)),
         };
         // A failed Python callback can look like a bad sector to the carver.
-        if let Some(error) = streams.iter().find_map(|stream| stream.take()) {
+        if let Some(error) = raised.take() {
             return Err(error);
         }
         Ok(result)
     })?;
-    output(py, result)
+    output(py, result, &filenames)
 }
 
-fn output(
-    py: Python<'_>,
+fn output<'py>(
+    py: Python<'py>,
     result: Result<(RebuildReport, Vec<MemoryFile>), RebuildError>,
-) -> PyResult<Output<'_>> {
+    filenames: &[(String, PathBuf)],
+) -> PyResult<Output<'py>> {
     let (report, files, error) = match result {
         Ok((report, files)) => (report, files, None),
         Err(error) => {
-            let message = error_message(&error);
             let exception = match &error.kind {
-                RebuildErrorKind::TooManyInputs => PyValueError::new_err(message),
-                RebuildErrorKind::CreateDir { source, .. }
-                | RebuildErrorKind::Write { source, .. }
-                    if source.kind() == io::ErrorKind::AlreadyExists =>
-                {
-                    PyFileExistsError::new_err(message)
+                RebuildErrorKind::CreateDir { path, source }
+                | RebuildErrorKind::Write { path, source } => py_err_from_path_io_err(path, source),
+                RebuildErrorKind::OpenInput { input, source }
+                | RebuildErrorKind::ReadInput { input, source, .. } => {
+                    let path = filenames
+                        .iter()
+                        .find(|(label, _)| label == input)
+                        .map_or_else(|| Path::new(input), |(_, path)| path.as_path());
+                    py_err_from_path_io_err(path, source)
                 }
-                _ => PyOSError::new_err(message),
+                _ => PyOSError::new_err(error_message(&error)),
             };
             (*error.report, error.files, Some(exception))
         }

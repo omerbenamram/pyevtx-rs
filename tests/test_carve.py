@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from evtx import PyEvtxParser
+from evtx import PyEvtxParser, rebuild_to_memory
 
 
 HEADER_SIZE = 4096
@@ -171,12 +171,17 @@ def test_scan_requires_carving_and_a_known_mode(small_sample):
         PyEvtxParser(small_sample, carve=True, scan="events")
 
 
-def test_scan_can_skip_manifests_or_isolated_records(repo_root, services_cache):
+@pytest.fixture
+def service_record(repo_root):
     # Record 52 is a service installation. The record's values survive, but
     # reading their names needs the manifest of services.exe.
     log = (repo_root / "samples" / "mta" / "system-sample.evtx").read_bytes()
+    return record_at(chunk_of(log), 51)
+
+
+def test_scan_can_skip_manifests_or_isolated_records(repo_root, service_record):
     manifest = (repo_root / "tests" / "fixtures" / "services_wevt_template.bin").read_bytes()
-    image = manifest + record_at(chunk_of(log), 51)
+    image = manifest + service_record
     parser = PyEvtxParser(io.BytesIO(image), carve=True)
     assert parser.carved_chunk_offsets == ()
     report = parser.carve_report()
@@ -199,15 +204,26 @@ def test_scan_can_skip_manifests_or_isolated_records(repo_root, services_cache):
     xml = next(records.records())["data"]
     assert service in xml and "ServiceName" not in xml
 
-    cached = PyEvtxParser(io.BytesIO(image), carve=True, scan="records", wevt_cache=services_cache)
-    assert f'<Data Name="ServiceName">{service}</Data>' in next(cached.records())["data"]
-    (event,) = cached.carve_report()["lone_records"]
-    assert event["nested_templates"][0]["source"] == "wevt_cache"
-
     chunks = PyEvtxParser(io.BytesIO(image), carve=True, scan="chunks")
     assert chunks.carve_report()["lone_records"] == []
     assert chunks.carve_report()["template_manifests"] == []
     assert list(chunks.records()) == []
+
+
+def test_isolated_record_uses_a_supplied_cache(service_record, services_cache):
+    parser = PyEvtxParser(io.BytesIO(service_record), carve=True, wevt_cache=services_cache)
+    assert '<Data Name="ServiceName">' in next(parser.records())["data"]
+    (event,) = parser.carve_report()["lone_records"]
+    assert event["nested_templates"][0]["source"] == "wevt_cache"
+
+
+def test_rebuilt_log_keeps_names_from_the_cache(service_record, services_cache):
+    for cache in (None, services_cache):
+        report, files = rebuild_to_memory(from_raw=io.BytesIO(service_record), wevt_cache=cache)
+        assert not report["incomplete"]
+        (event,) = PyEvtxParser(io.BytesIO(files["unknown-log.evtx"])).records()
+        assert event["event_record_id"] == 52
+        assert ('<Data Name="ServiceName">' in event["data"]) == (cache is not None)
 
 
 def test_reports_can_be_read_concurrently_after_iteration(log):
@@ -337,14 +353,18 @@ def test_a_file_like_object_that_raises_surfaces_its_exception(log, at):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs a signal sent from a thread, and a sparse file")
-def test_ctrl_c_stops_the_scan_of_a_path(tmp_path):
+@pytest.mark.parametrize("rebuilding", [False, True])
+def test_ctrl_c_stops_the_scan_of_a_path(tmp_path, rebuilding):
     def scan(size: int) -> float:
         path = tmp_path / f"{size}.bin"
         with open(path, "wb") as image:
             image.truncate(size)
         start = time.monotonic()
         try:
-            PyEvtxParser(path, carve=True)
+            if rebuilding:
+                rebuild_to_memory(from_raw=path)
+            else:
+                PyEvtxParser(path, carve=True)
         finally:
             path.unlink()
         return time.monotonic() - start
