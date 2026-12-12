@@ -145,8 +145,8 @@ pub struct PyChunkHeader {
 }
 
 impl PyChunkHeader {
-    /// Physical chunks come first. Chunks beyond `carved_offsets` contain
-    /// isolated records and have no single position in the source.
+    /// Chunk numbers beyond `carved_offsets` denote chunks assembled from
+    /// isolated records. They have no single position in the source.
     pub(crate) fn new(chunk: &EvtxChunkData, carved_offsets: Option<&[u64]>) -> Self {
         let number = chunk
             .number

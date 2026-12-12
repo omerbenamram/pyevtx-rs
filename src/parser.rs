@@ -235,7 +235,7 @@ impl PyEvtxParser {
 
     /// For physical chunk `n`, as numbered in errors, `carved_chunk_offsets[n]`
     /// is its byte offset in the source. Chunks assembled from isolated records
-    /// follow the physical chunks and have no entry here. An empty tuple means
+    /// have higher chunk numbers and no entry here. An empty tuple means
     /// no physical chunks were found. Without `carve` this is `None`.
     #[getter]
     #[gen_stub(override_return_type(type_repr = "typing.Optional[builtins.tuple[builtins.int, ...]]", imports = ("typing", "builtins")))]
