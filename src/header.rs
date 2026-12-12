@@ -104,10 +104,10 @@ pub struct PyChunkHeader {
     /// The chunk's number in the file.
     #[pyo3(get)]
     number: u64,
-    /// Where the chunk starts in the file. With `carve=True`, where it was found in the
-    /// source.
+    /// Byte offset in the file or carve source. `None` for a chunk assembled
+    /// from isolated records with no single source offset.
     #[pyo3(get)]
-    offset: u64,
+    offset: Option<u64>,
     #[pyo3(get)]
     first_event_record_number: u64,
     #[pyo3(get)]
@@ -145,8 +145,8 @@ pub struct PyChunkHeader {
 }
 
 impl PyChunkHeader {
-    /// The header of `chunk`, which the parser read, so that it knows its number. For a
-    /// carved chunk, `carved_offsets` says where each chunk was found, by number.
+    /// Chunk numbers beyond `carved_offsets` denote chunks assembled from
+    /// isolated records. They have no single position in the source.
     pub(crate) fn new(chunk: &EvtxChunkData, carved_offsets: Option<&[u64]>) -> Self {
         let number = chunk
             .number
@@ -155,8 +155,8 @@ impl PyChunkHeader {
         PyChunkHeader {
             number,
             offset: match carved_offsets {
-                Some(offsets) => offsets[number as usize],
-                None => HEADER_BLOCK_SIZE + number * CHUNK_SIZE,
+                Some(offsets) => offsets.get(number as usize).copied(),
+                None => Some(HEADER_BLOCK_SIZE + number * CHUNK_SIZE),
             },
             first_event_record_number: header.first_event_record_number,
             last_event_record_number: header.last_event_record_number,
@@ -196,5 +196,24 @@ fn py_bool(value: bool) -> &'static str {
         "True"
     } else {
         "False"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chunk_without_a_physical_offset_has_none() {
+        let data = include_bytes!("../samples/Security_short_selected.evtx");
+        let mut parser = evtx_rs::EvtxParser::from_buffer(data.to_vec()).unwrap();
+        let chunk = parser.chunks().next().unwrap().unwrap();
+
+        assert_eq!(PyChunkHeader::new(&chunk, Some(&[])).offset, None);
+        assert_eq!(PyChunkHeader::new(&chunk, Some(&[0])).offset, Some(0));
+        assert_eq!(
+            PyChunkHeader::new(&chunk, None).offset,
+            Some(HEADER_BLOCK_SIZE)
+        );
     }
 }

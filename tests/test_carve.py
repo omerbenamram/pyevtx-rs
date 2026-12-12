@@ -82,6 +82,22 @@ def test_chunks_map_to_carved_offsets(log):
     assert sorted(ids(parser.records())) == sorted(list(range(1, 8)) * 2)
 
 
+def test_only_physical_chunks_have_source_offsets(log):
+    chunk = chunk_of(log)
+    # Append another event outside the physical chunk. Cores that recover
+    # isolated records place it in a second, generated chunk.
+    size = int.from_bytes(chunk[516:520], "little")
+    lone = bytearray(chunk[512 : 512 + size])
+    lone[8:16] = (42).to_bytes(8, "little")
+    parser = PyEvtxParser(io.BytesIO(chunk + lone), carve=True)
+    assert parser.carved_chunk_offsets == (0,)
+    headers = parser.chunks()
+    assert len(headers) == parser.header.chunk_count
+    assert (headers[0].number, headers[0].offset) == (0, 0)
+    recovered = 42 in ids(parser.records_json())
+    assert [(h.number, h.offset) for h in headers[1:]] == ([(1, None)] if recovered else [])
+
+
 def test_exact_copies_are_dropped(log):
     chunk = chunk_of(log)
     image = chunk + b"\0" * 513 + chunk + noise(65) + chunk
