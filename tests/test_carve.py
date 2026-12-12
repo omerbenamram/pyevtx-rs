@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import weakref
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -67,7 +68,7 @@ def test_wevt_cache_recovers_isolated_event_data(tmp_path):
     for value in (cache, path):
         parser = PyEvtxParser(io.BytesIO(image), carve=True, wevt_cache=value)
         named = {r["event_record_id"] for r in parser.records() if "<EventData>" in r["data"]}
-        assert len(named) > 50
+        assert len(named) == 68
         from_cache = {
             record["event_record_id"]: template["matched_by"]
             for record in parser.carve_report()["lone_records"]
@@ -170,7 +171,7 @@ def test_scan_requires_carving_and_a_known_mode(small_sample):
         PyEvtxParser(small_sample, carve=True, scan="events")
 
 
-def test_scan_can_skip_manifests_or_isolated_records(repo_root):
+def test_scan_can_skip_manifests_or_isolated_records(repo_root, services_cache):
     # Record 52 is a service installation. The record's values survive, but
     # reading their names needs the manifest of services.exe.
     log = (repo_root / "samples" / "mta" / "system-sample.evtx").read_bytes()
@@ -198,10 +199,24 @@ def test_scan_can_skip_manifests_or_isolated_records(repo_root):
     xml = next(records.records())["data"]
     assert service in xml and "ServiceName" not in xml
 
+    cached = PyEvtxParser(io.BytesIO(image), carve=True, scan="records", wevt_cache=services_cache)
+    assert f'<Data Name="ServiceName">{service}</Data>' in next(cached.records())["data"]
+    (event,) = cached.carve_report()["lone_records"]
+    assert event["nested_templates"][0]["source"] == "wevt_cache"
+
     chunks = PyEvtxParser(io.BytesIO(image), carve=True, scan="chunks")
     assert chunks.carve_report()["lone_records"] == []
     assert chunks.carve_report()["template_manifests"] == []
     assert list(chunks.records()) == []
+
+
+def test_reports_can_be_read_concurrently_after_iteration(log):
+    parser = PyEvtxParser(io.BytesIO(record_at(chunk_of(log), 0)), carve=True)
+    list(parser.records())
+    expected = parser.carve_report()
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for report in pool.map(lambda _: parser.carve_report(), range(64)):
+            assert report == expected
 
 
 def test_report_counts_changes_during_iteration(log):

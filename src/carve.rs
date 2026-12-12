@@ -2,7 +2,9 @@
 
 use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{
+    Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockWriteGuard, TryLockError, Weak,
+};
 
 use evtx_rs::carve::{
     CarveOptions, CarvedEvtx, ChunkOrigin, DefinitionSite, LoneRecord, LoneTemplate, MatchedBy,
@@ -60,7 +62,7 @@ type Carver = CarvedEvtx<Interruptible>;
 pub(crate) struct Carved {
     pub(crate) chunk_offsets: Vec<u64>,
     pub(crate) unreadable_bytes: u64,
-    carver: Arc<Mutex<Carver>>,
+    carver: Arc<RwLock<Carver>>,
 }
 
 impl Carved {
@@ -86,7 +88,7 @@ impl Carved {
         let found = Self {
             chunk_offsets: carver.chunk_offsets().to_vec(),
             unreadable_bytes: carver.unreadable_bytes(),
-            carver: Arc::new(Mutex::new(carver)),
+            carver: Arc::new(RwLock::new(carver)),
         };
         let reader = Reader {
             carver: found.carver.clone(),
@@ -96,11 +98,17 @@ impl Carved {
     }
 
     pub(crate) fn report(&self) -> PyResult<Report> {
-        // A Python file's read() can call back here. Never wait for it. Only the
-        // requested snapshot is copied, and Python builds its dicts after we unlock.
-        let carver = self.carver.try_lock().map_err(|_| {
-            PyRuntimeError::new_err("the carved source is in use, try again after reading")
-        })?;
+        // Reports can run together. Never wait for a read, because a Python
+        // file's read() can itself ask for a report, even from another thread.
+        let carver = match self.carver.try_read() {
+            Ok(guard) => guard,
+            Err(TryLockError::Poisoned(err)) => err.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                return Err(PyRuntimeError::new_err(
+                    "the carved source is in use, try again after reading",
+                ))
+            }
+        };
         let losses = carver.lone_record_losses();
         Ok(Report {
             chunk_origins: carver.chunk_origins().map(Origin::from).collect(),
@@ -129,13 +137,13 @@ impl Carved {
 // The iterator has the only reader. It can only wait on a report, which
 // neither calls Python nor needs the GIL while it holds the lock.
 struct Reader {
-    carver: Arc<Mutex<Carver>>,
+    carver: Arc<RwLock<Carver>>,
     _source: Arc<Source>,
 }
 
 impl Reader {
-    fn carver(&self) -> MutexGuard<'_, Carver> {
-        self.carver.lock().unwrap_or_else(PoisonError::into_inner)
+    fn carver(&self) -> RwLockWriteGuard<'_, Carver> {
+        self.carver.write().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -170,25 +178,26 @@ struct Origin {
 
 impl From<ChunkOrigin<'_>> for Origin {
     fn from(origin: ChunkOrigin<'_>) -> Self {
-        match origin {
-            ChunkOrigin::Carved(chunk) => Self {
-                kind: "carved",
-                offset: Some(chunk.offset),
-                extents: chunk.extents.iter().map(|r| (r.start, r.end)).collect(),
-                compression: chunk.compression.map(|c| Compression {
-                    compressed_len: c.compressed_len,
-                    cluster_size: c.cluster_size,
-                }),
-            },
-            other => Self {
-                kind: match other {
-                    ChunkOrigin::LoneRecords => "lone_records",
-                    _ => "unknown",
-                },
-                offset: None,
-                extents: vec![],
-                compression: None,
-            },
+        let kind = match origin {
+            ChunkOrigin::Carved(chunk) => {
+                return Self {
+                    kind: "carved",
+                    offset: Some(chunk.offset),
+                    extents: chunk.extents.iter().map(|r| (r.start, r.end)).collect(),
+                    compression: chunk.compression.map(|c| Compression {
+                        compressed_len: c.compressed_len,
+                        cluster_size: c.cluster_size,
+                    }),
+                }
+            }
+            ChunkOrigin::LoneRecords => "lone_records",
+            _ => "unknown",
+        };
+        Self {
+            kind,
+            offset: None,
+            extents: vec![],
+            compression: None,
         }
     }
 }

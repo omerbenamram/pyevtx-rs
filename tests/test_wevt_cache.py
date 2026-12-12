@@ -121,17 +121,6 @@ SERVICE_INSTALLED = """<?xml version="1.0" encoding="utf-8"?>
 """
 
 
-@pytest.fixture
-def services_cache(tmp_path: Path, repo_root: Path) -> WevtCache:
-    """A cache of `services.exe`'s templates, written as a `.wevtcache` file with one entry:
-    version 1 of the format, which evtx's `wevt_templates::wevtcache` documents."""
-    crim = (repo_root / "tests" / "fixtures" / "services_wevt_template.bin").read_bytes()
-    path = tmp_path / "services.wevtcache"
-    entry = bytes([1]) + len(crim).to_bytes(8, "little") + crim
-    path.write_bytes(b"WEVTCACH" + (1).to_bytes(4, "little") + (1).to_bytes(4, "little") + entry)
-    return WevtCache.load(path)
-
-
 def test_render_record_xml_uses_the_event_data_instance(services_cache: WevtCache, repo_root: Path):
     sample = repo_root / "samples" / "mta" / "system-sample.evtx"
     template_guid = services_cache.resolve_template_guid(SCM_PROVIDER, 7045, 0)
