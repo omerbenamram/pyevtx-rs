@@ -2,6 +2,7 @@
 #![deny(unused_must_use)]
 #![cfg_attr(not(debug_assertions), deny(clippy::dbg_macro))]
 
+mod carve;
 mod doc;
 mod file_like;
 mod header;

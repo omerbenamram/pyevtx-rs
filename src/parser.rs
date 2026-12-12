@@ -7,17 +7,19 @@ use pyo3::{
 };
 use pyo3_stub_gen::derive::*;
 
+use evtx_rs::carve::{CarveOptions, Scan};
 use evtx_rs::mta::MtaFile;
 use evtx_rs::{AnsiCodec, EvtxParser, ParserSettings};
 
-use crate::file_like::{required_path, Carved, FileOrFileLike, Raised, ReadSeek};
+use crate::carve::{Carved, Report};
+use crate::file_like::{required_path, FileOrFileLike, Raised, ReadSeek};
 use crate::header::{PyChunkHeader, PyFileHeader};
 use crate::py_err::{py_err_from_mta_error, PyEvtxError};
 use crate::records::{warn_skipped, OutputFormat, PyRecordsIterator};
 
 #[gen_stub_pyclass(module = "evtx._native")]
 #[pyclass(module = "evtx")]
-/// PyEvtxParser(path_or_file_like, number_of_threads=None, ansi_codec=None, validate_checksums=None, separate_json_attributes=None, indent=None, wevt_cache=None, skip_errors=False, recover_records=False, mta=None, carve=False, messages=None)
+/// PyEvtxParser(path_or_file_like, number_of_threads=None, ansi_codec=None, validate_checksums=None, separate_json_attributes=None, indent=None, wevt_cache=None, skip_errors=False, recover_records=False, mta=None, carve=False, messages=None, *, scan=None)
 /// --
 ///
 /// Returns an instance of the parser.
@@ -65,14 +67,18 @@ use crate::records::{warn_skipped, OutputFormat, PyRecordsIterator};
 ///
 ///     `carve` (bool, optional): read `path_or_file_like` as raw data, such as a disk image,
 ///         unallocated space, a memory dump or a log whose file header is gone, rather than as
-///         a log. Every 64 KiB chunk found in it is parsed as a chunk of a log made of them, in
-///         the order found, with exact copies left out. The scan reads all of the source, with
-///         the GIL released, and Ctrl-C stops it. `carved_chunk_offsets` lists the offsets
-///         of physical chunks. Finding no chunk is not an error. A part of a
-///         path that can't be read, such as a bad sector, is passed over and counted in
-///         `carved_unreadable_bytes`; a file-like object that raises ends the carving with its
+///         a log. The scan finds chunks, including fragments and NTFS-compressed chunks,
+///         isolated records and template manifests. It omits exact copies of chunks and
+///         uses `wevt_cache` for missing templates of isolated records too. It reads the
+///         source with the GIL released, and Ctrl-C stops it. `carved_chunk_offsets` lists
+///         physical chunk offsets. `carve_report()` describes everything the scan found.
+///         The scan counts unreadable parts of a path, such as bad sectors, in
+///         `carved_unreadable_bytes`. If a file-like object raises, carving ends with its
 ///         exception. With `mta`, a carved record can get another event's message, as the
 ///         `.MTA` file finds a message by the record's position and ID. Off by default.
+///     `scan` (str, keyword only) limits the search with `carve=True`. `None` scans for
+///         everything. `"records"` skips manifests in the source. `"chunks"` skips isolated
+///         records too, which also prevents most joins of uncompressed fragments.
 ///
 ///     `messages` (MessageCatalog, str, bytes or `os.PathLike`, optional): event messages from
 ///         provider binaries copied off a Windows system, as a `MessageCatalog` or the path of
@@ -114,7 +120,9 @@ impl PyEvtxParser {
         recover_records=false,
         mta=None,
         carve=false,
-        messages=None
+        messages=None,
+        *,
+        scan=None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -131,7 +139,24 @@ impl PyEvtxParser {
         mta: Option<Py<PyAny>>,
         carve: bool,
         messages: Option<Py<PyAny>>,
+        #[gen_stub(override_type(type_repr = "typing.Optional[typing.Literal['chunks', 'records']]", imports = ("typing")))]
+        scan: Option<&str>,
     ) -> PyResult<Self> {
+        let mut options = CarveOptions::new();
+        if let Some(scan) = scan {
+            if !carve {
+                return Err(PyValueError::new_err("scan requires carve=True"));
+            }
+            options = options.scan(match scan {
+                "chunks" => Scan::ChunksOnly,
+                "records" => Scan::LoneRecords,
+                _ => {
+                    return Err(PyValueError::new_err(
+                        "scan must be None, 'chunks' or 'records'",
+                    ))
+                }
+            });
+        }
         let file_or_file_like = FileOrFileLike::from_pyobject(path_or_file_like)?;
 
         let codec = resolve_ansi_codec(ansi_codec)?;
@@ -168,6 +193,9 @@ impl PyEvtxParser {
             #[cfg(feature = "wevt_templates")]
             {
                 let cache = crate::wevt_cache::wevt_cache_from_pyobject(wevt_cache)?;
+                if carve {
+                    options = options.wevt_cache(Arc::clone(&cache));
+                }
                 configuration = configuration.wevt_cache(Some(cache));
             }
 
@@ -181,7 +209,7 @@ impl PyEvtxParser {
         }
 
         let (parser, raised, carved) = if carve {
-            let (parser, raised, carved) = file_or_file_like.into_carved_parser(py)?;
+            let (parser, raised, carved) = file_or_file_like.into_carved_parser(py, options)?;
             (parser, raised, Some(carved))
         } else {
             let (parser, raised) = file_or_file_like.into_parser()?;
@@ -251,6 +279,19 @@ impl PyEvtxParser {
     #[getter]
     fn carved_unreadable_bytes(&self) -> Option<u64> {
         self.carved.as_ref().map(|c| c.unreadable_bytes)
+    }
+
+    /// A fresh dict describing the scan, or `None` without `carve=True`.
+    /// `chunk_origins` lists each chunk's source offset, half-open byte ranges
+    /// (`extents`) and NTFS compression details. For a chunk assembled from isolated
+    /// records the offset is `None`. `lone_records` lists those records, their source
+    /// offsets, chunk numbers and template sources. `template_manifests` lists the
+    /// manifests found in the source. `unreadable_bytes` counts bytes skipped.
+    /// Read `lone_record_losses` after exhausting the iterator for final counts.
+    /// Calling this while the source is being read can raise `RuntimeError`.
+    #[gen_stub(override_return_type(type_repr = "typing.Optional[builtins.dict[builtins.str, typing.Any]]", imports = ("typing", "builtins")))]
+    fn carve_report(&self, py: Python<'_>) -> PyResult<Option<Report>> {
+        py.detach(|| self.carved.as_ref().map(Carved::report).transpose())
     }
 
     /// chunks(self, /)

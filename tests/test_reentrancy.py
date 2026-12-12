@@ -56,6 +56,29 @@ def run_with_timeout(function):
     return value
 
 
+def test_carve_report_from_read_does_not_wait_for_itself(small_sample):
+    class Source(io.BytesIO):
+        callback = None
+
+        def read(self, size=-1):
+            callback, self.callback = self.callback, None
+            if callback is not None:
+                with pytest.raises(RuntimeError, match="source is in use"):
+                    callback()
+            return super().read(size)
+
+    def iterate():
+        source = Source(Path(small_sample).read_bytes())
+        parser = PyEvtxParser(source, carve=True)
+        records = parser.records()
+        source.callback = parser.carve_report
+        assert len(list(records)) == 7
+        assert source.callback is None
+        assert len(parser.carve_report()["chunk_origins"]) == 1
+
+    run_with_timeout(iterate)
+
+
 @pytest.mark.parametrize("number_of_threads", [1, 0])
 def test_reentering_from_read_raises_and_the_iterator_goes_on(
     small_sample: str, number_of_threads: int

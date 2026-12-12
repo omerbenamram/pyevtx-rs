@@ -84,21 +84,43 @@ for record in parser.records_json():
         print("recovered", record["event_record_id"])
 ```
 
-### Carving chunks from raw data
+### Carving chunks and records from raw data
 
-A log's records are kept in 64 KiB chunks, and each chunk holds all it needs to be read. `carve=True` reads the input as raw data, such as a disk image, unallocated space, a memory dump or a log whose file header is gone, and parses every chunk found in it. For physical chunk `n`, `carved_chunk_offsets[n]` gives its byte offset in the source. `carved_unreadable_bytes` counts bytes the parser could not read. A chunk assembled from isolated records has no single source offset, so its `ChunkHeader.offset` is `None` and it has no entry in `carved_chunk_offsets`. The parser generates `header` for the carved log.
+`carve=True` reads a disk image, unallocated space, a memory dump or a damaged log as raw data. It finds 64 KiB chunks, including chunks split across fragments and chunks compressed by NTFS. It also finds isolated records whose chunk header is gone and groups them into new chunks. The parser generates `header` for the resulting log.
 
 ```python
 from evtx import PyEvtxParser
 
 parser = PyEvtxParser("unallocated.bin", carve=True)
-for number, offset in enumerate(parser.carved_chunk_offsets):
-    print(f"chunk {number} was found at offset {offset}")
 for record in parser.records_json():
     print(record["event_record_id"])
+
+report = parser.carve_report()
+assert report is not None
+for number, origin in enumerate(report["chunk_origins"]):
+    print(number, origin["offset"], origin["extents"], origin["compression"])
+for record in report["lone_records"]:
+    print(record["event_record_id"], record["offset"], record["template"]["source"])
+print(report["lone_record_losses"])
 ```
 
-The chunks are parsed in the order found, starting at the one with the oldest records. A chunk found twice, as in a backup or a shadow copy, is parsed once. An empty `carved_chunk_offsets` tuple means no physical chunks were found. Every other argument works as it does for a log, so `recover_records=True` also gives the deleted records in the carved chunks.
+The parser starts at the chunk with the lowest record ID and wraps around. Exact copies of a chunk are parsed once. Use `recover_records=True` to also look for deleted records in chunk slack.
+
+The scan looks for missing templates in other records, carved chunks, the supplied `wevt_cache` and provider manifests in the source. When no template matches, `UnknownTemplate` preserves the values under numbered names. To skip the search for manifests, pass `scan="records"`. With `scan="chunks"`, the scan also skips isolated records, so it cannot join most uncompressed fragments.
+
+For physical chunk `n`, `carved_chunk_offsets[n]` gives its source offset, which can be zero. For an NTFS-compressed chunk this points to the LZNT1 sub-block containing its header. An empty tuple means no physical chunks were found. You can still get isolated records. Their generated chunks have `ChunkHeader.offset=None` and no entry in `carved_chunk_offsets`.
+
+`carve_report()` returns a fresh dict on request, or `None` without carving. Call it after iteration for final loss counts. Calling it during a source read can raise `RuntimeError`.
+
+| Key | What it contains |
+| --- | --- |
+| `chunk_origins` | One entry per chunk, indexed by chunk number. A chunk with `kind="carved"` has a source `offset` and ordered `extents`, each a `(start, end)` pair of byte offsets excluding the end. A chunk with `kind="lone_records"` has `offset=None` and no extents. For NTFS-compressed chunks, `compression` gives `compressed_len` and `cluster_size` in bytes. An unknown cluster size is `None`. |
+| `lone_records` | Isolated records in source order. Each has an `offset`, `size`, `event_record_id`, `timestamp`, assigned `chunk` (`None` if too large), `template`, `nested_templates` and `has_synthetic_template`. |
+| `lone_record_losses` | The number of isolated records lost by reason (`too_large`, `unreadable`, `changed`, `unparsable`) and their `total`. The parser reads records again during iteration, so these counts can increase. |
+| `template_manifests` | Each provider manifest's source `offset`, declared `size` and `template_count`. |
+| `unreadable_bytes` | How many source bytes the scan skipped, also available as `carved_unreadable_bytes`. |
+
+Each template has a `source` of `in_record`, `lost_chunk`, `carved_chunk`, `lone_record`, `wevt_cache`, `manifest` or `synthetic`. The template also gives an `offset` and `guid` where available. For a match from elsewhere, `matched_by` is `guid` or `id_and_value_types`. The latter can match another provider's template if its ID and value types coincide.
 
 ### Message text from `.MTA` files
 
@@ -191,7 +213,8 @@ Threads can share an iterator: a call to `next()` waits for the one before it to
 | `indent` | `True` | indent the XML. JSON is always compact. |
 | `ansi_codec` | `windows-1252` | the encoding of ANSI strings in the log, such as `windows-1251` or `gbk` |
 | `validate_checksums` | `False` | fail on a chunk whose CRC32 doesn't match. A log that was not closed cleanly can have one. |
-| `carve` | `False` | read the input as raw data, and parse every chunk found in it |
+| `carve` | `False` | read raw data and parse chunks and isolated records |
+| `scan` | `None` | with `carve=True`, scan for everything or limit the search to `"records"` or `"chunks"` (keyword only) |
 | `mta` | `None` | an `.MTA` file to take message text from |
 | `messages` | `None` | a `MessageCatalog`, or a folder of provider binaries, to take message text from |
 | `wevt_cache` | `None` | templates for records whose template is missing from the log (see below) |
