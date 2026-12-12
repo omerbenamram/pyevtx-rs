@@ -196,7 +196,7 @@ pub(crate) struct Carved {
 impl FileOrFileLike {
     /// The file to read, and where what its file-like object raises is kept (nothing, for a
     /// path).
-    fn into_reader(self) -> PyResult<(Box<dyn ReadSeek>, Raised)> {
+    pub(crate) fn into_reader(self) -> PyResult<(Box<dyn ReadSeek>, Raised)> {
         let raised = Raised::default();
         let reader = match self {
             FileOrFileLike::File(path) => Box::new(std::fs::File::open(path)?) as Box<dyn ReadSeek>,

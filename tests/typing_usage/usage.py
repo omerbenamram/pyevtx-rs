@@ -2,11 +2,23 @@
 
 from __future__ import annotations
 
+from io import BytesIO
 from pathlib import Path
 
 from typing import Any
 
-from evtx import MessageCatalog, PyEvtxParser, PyRecordsIterator
+from evtx import MessageCatalog, PyEvtxParser, PyRecordsIterator, rebuild, rebuild_to_memory
+
+
+def rebuild_logs(paths: list[Path], raw: Path, output: Path) -> list[bytes]:
+    report: dict[str, Any] = rebuild(from_log=paths, from_raw=raw, output=output)
+    in_memory, files = rebuild_to_memory(from_log=iter(paths), from_raw=raw)
+    assert report == in_memory
+    by_stream: tuple[dict[str, Any], dict[str, bytes]] = rebuild_to_memory(
+        from_log=BytesIO(next(iter(files.values()))), from_raw=b"disk.raw"
+    )
+    assert by_stream[0]["inputs"]
+    return [files[file["file_name"]] for log in report["logs"] for file in log["files"]]
 
 
 def record_ids(path: Path) -> list[int]:

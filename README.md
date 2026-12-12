@@ -100,6 +100,55 @@ for record in parser.records_json():
 
 The chunks are parsed in the order found, starting at the one with the oldest records. A chunk found twice, as in a backup or a shadow copy, is parsed once. An empty `carved_chunk_offsets` tuple means no physical chunks were found. Every other argument works as it does for a log, so `recover_records=True` also gives the deleted records in the carved chunks.
 
+### Rebuild EVTX logs
+
+`rebuild` writes a log for each computer and channel to a directory you control. It
+reads EVTX files even if their file header is damaged. Give `from_raw` a disk image
+or other raw source to scan for chunks and lone records. Either argument takes a
+path (`str`, `bytes` or `os.PathLike`) or an iterable of paths. Use either or both.
+
+```python
+import evtx
+
+report = evtx.rebuild(from_log=["Security.evtx", "System.evtx"],
+                      from_raw="disk.raw", output="rebuilt")
+for log in report["logs"]:
+    for file in log["files"]:
+        print(file["file_name"], file["records"], file["missing"])
+if report["incomplete"]:
+    print(report["records_lost"], "records lost")
+    for source in report["inputs"]:
+        if source["error"]:
+            print(source["label"], source["error"])
+```
+
+The returned dict matches `rebuilt/rebuild-report.json`. A missing input leaves
+the other inputs usable. Copies count as duplicates. Different records with the
+same ID can start another generation of a log. Existing files raise
+`FileExistsError` unless you pass `overwrite=True`. Rebuild always protects the
+inputs and the template cache. A fatal I/O error raises `OSError` with the
+report so far in `error.report`.
+
+For smaller jobs, `rebuild_to_memory` returns the report and a dict of file names
+to EVTX bytes. It also accepts seekable binary streams. Keep streams open and
+unchanged until the call returns.
+
+```python
+import io
+import evtx
+
+report, files = evtx.rebuild_to_memory(from_log="Security.evtx")
+for name, data in files.items():
+    for record in evtx.PyEvtxParser(io.BytesIO(data)).records():
+        print(name, record["event_record_id"])
+```
+
+Both functions accept `recover_records`, `validate_checksums`, `number_of_threads`
+and `ansi_codec`. They release the GIL while rebuilding logs. A forked child
+that inherits a rebuild's thread pool parses chunks on the calling thread.
+With `from_raw`, pass a `WevtCache` or a `.wevtcache` path as `wevt_cache` to
+resolve templates for lone records.
+
 ### Message text from `.MTA` files
 
 A record holds an event ID and its values, not the text Event Viewer shows for it. A log saved from Event Viewer with display information has a `LocaleMetaData` folder next to it, with an `.MTA` file for each language. Pass one as `mta=`, and each record gets a `RenderingInfo` element with its message and its level, task, opcode and keyword names:

@@ -15,6 +15,16 @@ and this project adheres to
   `carved_chunk_offsets`, `chunks()` gives it `offset=None`. Check for `None` before
   using the offset to seek in the source.
 
+### Added
+
+- `evtx.rebuild` rebuilds logs from EVTX files and raw sources, writes them to
+  a directory and returns the same report as `evtx_dump rebuild`. The report
+  identifies duplicate records, missing IDs, skipped inputs and lost data.
+  Existing files are protected by default. Even with `overwrite=True`, input
+  files and a supplied template cache stay protected.
+- `evtx.rebuild_to_memory` returns the report and a dict of EVTX file names
+  to bytes. It also accepts seekable binary streams such as `io.BytesIO`.
+
 ## [0.17.0 - 2026-12-05]
 
 This release brings two features of evtx 0.16 to Python: carving logs out of raw data, and the
