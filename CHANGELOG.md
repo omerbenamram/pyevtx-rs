@@ -8,6 +8,42 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.18.0 - 2026-12-12]
+
+This package now uses [evtx 0.17.0](https://github.com/omerbenamram/evtx/releases/tag/v0.17.0).
+You can inspect where carved events came from and turn a mix of EVTX files
+and raw bytes into logs that other tools can open. Install it with `python -m pip install evtx==0.18.0`.
+Use a fresh output directory for this example.
+
+```python
+import evtx
+
+parser = evtx.PyEvtxParser("disk.raw", carve=True)
+print(sum(1 for _ in parser.records_json()), "events")
+print(parser.carve_report()["lone_record_losses"])
+
+report = evtx.rebuild(
+    from_log=["Security.evtx", "System.evtx"],
+    from_raw="disk.raw",
+    output="rebuilt",
+)
+print(sum(item["duplicates"] for item in report["inputs"]), "duplicates")
+if report["incomplete"]:
+    print(report["inputs"])
+```
+
+For smaller inputs, keep the rebuilt logs in memory and open each one directly.
+
+```python
+from io import BytesIO
+import evtx
+
+report, files = evtx.rebuild_to_memory(from_log="Security.evtx")
+for name, data in sorted(files.items()):
+    parser = evtx.PyEvtxParser(BytesIO(data))
+    print(name, sum(1 for _ in parser.records()))
+```
+
 ### Breaking changes
 
 - The return type of `ChunkHeader.offset` now allows `None`. Physical chunks still
@@ -24,6 +60,13 @@ and this project adheres to
   files and a supplied template cache stay protected.
 - `evtx.rebuild_to_memory` returns the report and a dict of EVTX file names
   to bytes. It also accepts seekable binary streams such as `io.BytesIO`.
+- In both rebuild functions, `recover_records=True` searches slack for records.
+  Set `validate_checksums`, `number_of_threads` and `ansi_codec` independently.
+  A `wevt_cache` can supply templates for raw inputs.
+  Check `report["incomplete"]` for partial results. If an I/O error stops a
+  rebuild, its `OSError` carries the partial report in `.report`. With
+  `rebuild_to_memory`, `.files` holds the completed logs. A Python stream's
+  own exception propagates to the caller.
 - With `carve=True`, the parser now reassembles fragmented chunks, decodes
   NTFS-compressed chunks and reads isolated records even when no chunk survives.
   It uses `wevt_cache` and provider manifests found in the source to recover
