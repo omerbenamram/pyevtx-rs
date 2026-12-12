@@ -2,7 +2,9 @@
 # ruff: noqa: E501, F401, F403, F405
 
 import builtins
+import os
 import typing
+from typing import TypeAlias
 __all__ = [
     "ChunkHeader",
     "Event",
@@ -15,8 +17,11 @@ __all__ = [
     "Template",
     "TemplateItem",
     "WevtCache",
+    "rebuild",
+    "rebuild_to_memory",
 ]
 
+_Path: TypeAlias = str | bytes | os.PathLike[str] | os.PathLike[bytes]
 @typing.final
 class ChunkHeader:
     r"""
@@ -571,4 +576,26 @@ class WevtCache:
         instance, or of its only one. `template_instance_index` picks an instance by its place
         in the record instead, counted from 0 in the order the record holds them.
         """
+
+def rebuild(*, output: _Path, from_log: _Path | typing.Iterable[_Path] | None = None, from_raw: _Path | typing.Iterable[_Path] | None = None, overwrite: builtins.bool = False, recover_records: builtins.bool = False, validate_checksums: builtins.bool = False, number_of_threads: typing.Optional[builtins.int] = None, ansi_codec: typing.Optional[builtins.str] = None, wevt_cache: WevtCache | _Path | None = None) -> dict[str, typing.Any]:
+    r"""
+    Rebuild EVTX logs in `output` and return `rebuild-report.json` as a dict.
+    Give `from_log` EVTX paths, `from_raw` raw sources to scan, or both. Each
+    accepts a single path or an iterable. With `from_raw`, a `wevt_cache` can
+    supply templates for lone records. Check `report["incomplete"]` for losses.
+    Existing files raise FileExistsError unless `overwrite=True`. Input and
+    cache paths stay protected. A fatal I/O error raises OSError with the
+    report so far in its `report` attribute.
+    """
+
+def rebuild_to_memory(*, from_log: _Path | typing.BinaryIO | typing.Iterable[_Path | typing.BinaryIO] | None = None, from_raw: _Path | typing.BinaryIO | typing.Iterable[_Path | typing.BinaryIO] | None = None, recover_records: builtins.bool = False, validate_checksums: builtins.bool = False, number_of_threads: typing.Optional[builtins.int] = None, ansi_codec: typing.Optional[builtins.str] = None, wevt_cache: WevtCache | _Path | None = None) -> tuple[dict[str, typing.Any], dict[str, bytes]]:
+    r"""
+    Return `(report, files)`, where `files` maps each rebuilt EVTX file name to its bytes.
+    Accepts the same inputs and parsing options as `rebuild`, plus seekable binary
+    streams such as io.BytesIO in either input. Streams stay open and may be read
+    more than once. Their labels are `from_log[0]`, `from_raw[0]`, etc.
+    Check `report["incomplete"]` for skipped inputs and lost data. A fatal error
+    rereading a path raises OSError with `report` and `files` for completed logs.
+    Exceptions raised by a Python stream propagate to the caller.
+    """
 

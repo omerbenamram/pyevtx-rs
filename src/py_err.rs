@@ -32,7 +32,6 @@ pub(crate) fn py_err_from_mta_error(e: evtx_rs::mta::MtaError) -> PyErr {
 }
 
 /// The error of an operation on `path`, with the path in its message.
-#[cfg(feature = "wevt_templates")]
 pub(crate) fn py_err_from_path_io_err(path: &std::path::Path, e: &io::Error) -> PyErr {
     match e.raw_os_error() {
         // As Python raises it: `OSError(errno, strerror, filename)` is the subclass that the
@@ -56,6 +55,7 @@ pub(crate) fn py_err_from_path_io_err(path: &std::path::Path, e: &io::Error) -> 
 fn io_error_with_message(e: &io::Error, message: String) -> PyErr {
     match e.kind() {
         io::ErrorKind::NotFound => PyFileNotFoundError::new_err(message),
+        io::ErrorKind::AlreadyExists => pyo3::exceptions::PyFileExistsError::new_err(message),
         _ => PyOSError::new_err(message),
     }
 }

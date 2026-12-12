@@ -5,7 +5,7 @@ import multiprocessing
 
 import pytest
 
-from evtx import PyEvtxParser
+from evtx import PyEvtxParser, rebuild_to_memory
 
 from test_threads import numbered_log
 
@@ -17,6 +17,14 @@ pytestmark = pytest.mark.skipif(
 
 def count_records(path: str) -> int:
     return sum(1 for _ in PyEvtxParser(path).records())
+
+
+def rebuilt_counts(path: str) -> list[int]:
+    # The second call must also avoid the parent's global Rayon pool.
+    return [
+        rebuild_to_memory(from_log=path, number_of_threads=2)[0]["inputs"][0]["written"]
+        for _ in range(2)
+    ]
 
 
 def _child(connection, function, args) -> None:
@@ -60,6 +68,12 @@ def test_a_forked_child_parses_after_its_parent_did(small_sample: str) -> None:
     assert run_in_fork(count_records, small_sample) == expected
     # The parent's threads are still there.
     assert count_records(small_sample) == expected
+
+
+def test_a_forked_child_rebuilds_after_its_parent_did(small_sample: str) -> None:
+    assert rebuilt_counts(small_sample) == [7, 7]
+    assert run_in_fork(rebuilt_counts, small_sample) == [7, 7]
+    assert rebuilt_counts(small_sample) == [7, 7]
 
 
 # What a forked child inherits: arguments to it would be pickled.

@@ -64,13 +64,22 @@ def _raise_on_windows_case_collision(module_name: str, package_file: str) -> Non
 
 _raise_on_windows_case_collision(__name__, __file__)
 
-from ._native import ChunkHeader, FileHeader, PyEvtxParser, PyRecordsIterator
+from ._native import (
+    ChunkHeader,
+    FileHeader,
+    PyEvtxParser,
+    PyRecordsIterator,
+    rebuild,
+    rebuild_to_memory,
+)
 
 __all__ = [
     "ChunkHeader",
     "FileHeader",
     "PyEvtxParser",
     "PyRecordsIterator",
+    "rebuild",
+    "rebuild_to_memory",
 ]
 
 try:

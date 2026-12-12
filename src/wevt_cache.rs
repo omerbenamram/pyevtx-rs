@@ -526,6 +526,12 @@ fn should_keep_file(path: &Path, allowed_exts: &std::collections::HashSet<String
 }
 
 pub(crate) fn wevt_cache_from_pyobject(obj: Py<PyAny>) -> PyResult<Arc<WevtCache>> {
+    wevt_cache_and_path(obj).map(|(cache, _)| cache)
+}
+
+/// Return the exact path we opened so a rebuild can protect it without calling
+/// a Python object's `__fspath__` a second time.
+pub(crate) fn wevt_cache_and_path(obj: Py<PyAny>) -> PyResult<(Arc<WevtCache>, Option<PathBuf>)> {
     Python::attach(|py| {
         let bound = obj.bind(py);
         if let Some(path) = path_from_pyany(bound)? {
@@ -535,10 +541,10 @@ pub(crate) fn wevt_cache_from_pyobject(obj: Py<PyAny>) -> PyResult<Arc<WevtCache
                 ));
             }
 
-            let mut cache = WevtCache::new();
-            {
+            let cache = py.detach(|| -> PyResult<_> {
                 use evtx_rs::wevt_templates::wevtcache::{EntryKind, WevtCacheReader};
 
+                let mut cache = WevtCache::new();
                 let mut reader =
                     WevtCacheReader::open(&path).map_err(py_err_from_wevt_cache_file_error)?;
                 while let Some((kind, blob)) = reader
@@ -553,12 +559,13 @@ pub(crate) fn wevt_cache_from_pyobject(obj: Py<PyAny>) -> PyResult<Arc<WevtCache
                         }
                     }
                 }
-            }
-            return Ok(Arc::new(cache));
+                Ok(Arc::new(cache))
+            })?;
+            return Ok((cache, Some(path)));
         }
 
         if let Ok(cache) = obj.cast_bound::<PyWevtCache>(py) {
-            return cache.borrow().build_evtx_cache();
+            return Ok((cache.try_borrow()?.build_evtx_cache()?, None));
         }
 
         Err(PyErr::new::<PyTypeError, _>(

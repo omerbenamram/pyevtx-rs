@@ -13,12 +13,14 @@ from pathlib import Path
 
 import pytest
 
-from evtx import PyEvtxParser
+from evtx import PyEvtxParser, rebuild_to_memory
 
 
 HEADER_SIZE = 4096
 CHUNK_SIZE = 65536
 SAMPLES = os.environ.get("EVTX_SAMPLES")
+SERVICE_NAME = "Microsoft Tunnel Miniport Adapter Driver"
+SERVICE_FIELD = f'<Data Name="ServiceName">{SERVICE_NAME}</Data>'
 
 
 @pytest.fixture
@@ -196,13 +198,12 @@ def test_scan_can_skip_manifests_or_isolated_records(repo_root, service_record):
     assert nested["offset"] == 0
     assert nested["matched_by"] == "guid"
     assert nested["guid"] == "B8477A50-EE65-5C9B-E393-55D7C6EFE60F"
-    service = "Microsoft Tunnel Miniport Adapter Driver"
-    assert f'<Data Name="ServiceName">{service}</Data>' in next(parser.records())["data"]
+    assert SERVICE_FIELD in next(parser.records())["data"]
 
     records = PyEvtxParser(io.BytesIO(image), carve=True, scan="records")
     assert records.carve_report()["template_manifests"] == []
     xml = next(records.records())["data"]
-    assert service in xml and "ServiceName" not in xml
+    assert SERVICE_NAME in xml and "ServiceName" not in xml
 
     chunks = PyEvtxParser(io.BytesIO(image), carve=True, scan="chunks")
     assert chunks.carve_report()["lone_records"] == []
@@ -212,9 +213,19 @@ def test_scan_can_skip_manifests_or_isolated_records(repo_root, service_record):
 
 def test_isolated_record_uses_a_supplied_cache(service_record, services_cache):
     parser = PyEvtxParser(io.BytesIO(service_record), carve=True, wevt_cache=services_cache)
-    assert '<Data Name="ServiceName">' in next(parser.records())["data"]
+    assert SERVICE_FIELD in next(parser.records())["data"]
     (event,) = parser.carve_report()["lone_records"]
     assert event["nested_templates"][0]["source"] == "wevt_cache"
+
+
+def test_rebuilt_log_keeps_names_from_the_cache(service_record, services_cache):
+    for cache in (None, services_cache):
+        report, files = rebuild_to_memory(from_raw=io.BytesIO(service_record), wevt_cache=cache)
+        assert not report["incomplete"]
+        (event,) = PyEvtxParser(io.BytesIO(files["unknown-log.evtx"])).records()
+        assert event["event_record_id"] == 52
+        assert SERVICE_NAME in event["data"]
+        assert (SERVICE_FIELD in event["data"]) == (cache is not None)
 
 
 def test_reports_can_be_read_concurrently_after_iteration(log):
@@ -344,14 +355,18 @@ def test_a_file_like_object_that_raises_surfaces_its_exception(log, at):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs a signal sent from a thread, and a sparse file")
-def test_ctrl_c_stops_the_scan_of_a_path(tmp_path):
+@pytest.mark.parametrize("rebuilding", [False, True])
+def test_ctrl_c_stops_the_scan_of_a_path(tmp_path, rebuilding):
     def scan(size: int) -> float:
         path = tmp_path / f"{size}.bin"
         with open(path, "wb") as image:
             image.truncate(size)
         start = time.monotonic()
         try:
-            PyEvtxParser(path, carve=True)
+            if rebuilding:
+                rebuild_to_memory(from_raw=path)
+            else:
+                PyEvtxParser(path, carve=True)
         finally:
             path.unlink()
         return time.monotonic() - start

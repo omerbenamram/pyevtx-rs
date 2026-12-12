@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import os
 import shutil
 import sys
@@ -7,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from evtx import PyEvtxParser, WevtCache
+from evtx import PyEvtxParser, WevtCache, rebuild_to_memory
 
 
 class BytesPath:
@@ -57,6 +58,23 @@ def test_non_utf8_file_name_opens(small_sample: str, non_utf8_dir: bytes) -> Non
     # And as os.listdir gives it.
     (name,) = os.listdir(os.fsdecode(non_utf8_dir))
     assert record_count(os.path.join(os.fsdecode(non_utf8_dir), name)) == expected
+
+
+def test_rebuild_error_keeps_original_filename(small_sample: str, non_utf8_dir: bytes) -> None:
+    path = os.path.join(non_utf8_dir, b"log\xff.evtx")
+    shutil.copyfile(small_sample, path)
+
+    class RemoveFirstLog(io.BytesIO):
+        def read(self, size: int = -1) -> bytes:
+            # The first log is indexed. It must be opened again to write it.
+            if size and os.path.exists(path):
+                os.unlink(path)
+            return super().read(size)
+
+    with pytest.raises(FileNotFoundError) as failure:
+        rebuild_to_memory(from_log=[path, RemoveFirstLog(bytes(4096))])
+    assert os.fsencode(failure.value.filename) == path
+    assert failure.value.report["incomplete"]
 
 
 def test_non_utf8_paths_of_the_mta_and_the_wevt_cache(

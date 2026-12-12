@@ -17,6 +17,13 @@ and this project adheres to
 
 ### Added
 
+- `evtx.rebuild` rebuilds logs from EVTX files and raw sources, writes them to
+  a directory and returns the same report as `evtx_dump rebuild`. The report
+  identifies duplicate records, missing IDs, skipped inputs and lost data.
+  Existing files are protected by default. Even with `overwrite=True`, input
+  files and a supplied template cache stay protected.
+- `evtx.rebuild_to_memory` returns the report and a dict of EVTX file names
+  to bytes. It also accepts seekable binary streams such as `io.BytesIO`.
 - With `carve=True`, the parser now reassembles fragmented chunks, decodes
   NTFS-compressed chunks and reads isolated records even when no chunk survives.
   It uses `wevt_cache` and provider manifests found in the source to recover

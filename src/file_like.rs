@@ -162,24 +162,22 @@ pub(crate) fn required_path(obj: &Bound<'_, PyAny>, name: &str) -> PyResult<Path
 }
 
 impl FileOrFileLike {
-    /// The file to read, and where what its file-like object raises is kept (nothing, for a
-    /// path).
-    fn into_reader(self) -> PyResult<(Box<dyn ReadSeek>, Raised)> {
-        let raised = Raised::default();
-        let reader = match self {
-            FileOrFileLike::File(path) => Box::new(std::fs::File::open(path)?) as Box<dyn ReadSeek>,
-            FileOrFileLike::FileLike(file) => {
-                let raised = raised.clone();
-                Box::new(Watched { file, raised })
-            }
-        };
-        Ok((reader, raised))
+    /// Open a path or remember any exception the file-like object raises.
+    pub(crate) fn into_reader(self, raised: &Raised) -> io::Result<Box<dyn ReadSeek>> {
+        match self {
+            Self::File(path) => Ok(Box::new(std::fs::File::open(path)?)),
+            Self::FileLike(file) => Ok(Box::new(Watched {
+                file,
+                raised: raised.clone(),
+            })),
+        }
     }
 
     /// A parser of the log, and where what its file-like object raises is kept (nothing, for
     /// a path).
     pub(crate) fn into_parser(self) -> PyResult<(EvtxParser<Box<dyn ReadSeek>>, Raised)> {
-        let (reader, raised) = self.into_reader()?;
+        let raised = Raised::default();
+        let reader = self.into_reader(&raised)?;
         let parser = parser_of(reader, &raised)?;
         Ok((parser, raised))
     }
@@ -194,7 +192,8 @@ impl FileOrFileLike {
         py: Python<'_>,
         options: CarveOptions,
     ) -> PyResult<(EvtxParser<Box<dyn ReadSeek>>, Raised, Carved)> {
-        let (reader, raised) = self.into_reader()?;
+        let raised = Raised::default();
+        let reader = self.into_reader(&raised)?;
         let (found, reader) = Carved::scan(py, reader, &raised, options)?;
         let parser = parser_of(reader, &raised)?;
         Ok((parser, raised, found))
