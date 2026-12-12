@@ -48,7 +48,10 @@ def iterate_parser(path: str) -> list[str]:
 
 
 def carved_offsets(path: Path) -> tuple[int, ...]:
-    parser = PyEvtxParser(path, carve=True)
+    parser = PyEvtxParser(path, carve=True, scan="records")
+    report: dict[str, Any] | None = parser.carve_report()
+    assert report is not None
+    assert report["template_manifests"] == []
     unreadable: int | None = parser.carved_unreadable_bytes
     assert unreadable is not None
     return parser.carved_chunk_offsets or ()

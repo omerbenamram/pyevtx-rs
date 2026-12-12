@@ -25,7 +25,7 @@ pub(crate) enum OutputFormat {
 }
 
 /// Writes a record's timestamp as its dict has it, with ` UTC` after the RFC 3339 time.
-fn write_timestamp(text: &mut String, timestamp: &impl Display) {
+pub(crate) fn write_timestamp(text: &mut String, timestamp: &impl Display) {
     let start = text.len();
     write!(text, "{timestamp}").expect("a String takes any text");
     if !text[start..].ends_with("UTC") {

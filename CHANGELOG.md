@@ -24,6 +24,16 @@ and this project adheres to
   files and a supplied template cache stay protected.
 - `evtx.rebuild_to_memory` returns the report and a dict of EVTX file names
   to bytes. It also accepts seekable binary streams such as `io.BytesIO`.
+- With `carve=True`, the parser now reassembles fragmented chunks, decodes
+  NTFS-compressed chunks and reads isolated records even when no chunk survives.
+  It uses `wevt_cache` and provider manifests found in the source to recover
+  missing templates. Values without a template appear under `UnknownTemplate`.
+  The new keyword-only `scan="records"` skips manifests. `scan="chunks"` also
+  skips isolated records and most joins of uncompressed fragments.
+- `PyEvtxParser.carve_report()` gives each chunk's source ranges and compression,
+  isolated records and their template sources, provider manifests, unreadable
+  bytes and counts of isolated records lost by reason. Call it after iteration
+  for the final counts. It returns `None` without carving.
 
 ## [0.17.0 - 2026-12-05]
 

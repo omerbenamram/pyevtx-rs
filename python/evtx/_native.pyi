@@ -302,7 +302,7 @@ class Provider:
 @typing.final
 class PyEvtxParser:
     r"""
-    PyEvtxParser(path_or_file_like, number_of_threads=None, ansi_codec=None, validate_checksums=None, separate_json_attributes=None, indent=None, wevt_cache=None, skip_errors=False, recover_records=False, mta=None, carve=False, messages=None)
+    PyEvtxParser(path_or_file_like, number_of_threads=None, ansi_codec=None, validate_checksums=None, separate_json_attributes=None, indent=None, wevt_cache=None, skip_errors=False, recover_records=False, mta=None, carve=False, messages=None, *, scan=None)
     --
     
     Returns an instance of the parser.
@@ -350,14 +350,18 @@ class PyEvtxParser:
     
         `carve` (bool, optional): read `path_or_file_like` as raw data, such as a disk image,
             unallocated space, a memory dump or a log whose file header is gone, rather than as
-            a log. Every 64 KiB chunk found in it is parsed as a chunk of a log made of them, in
-            the order found, with exact copies left out. The scan reads all of the source, with
-            the GIL released, and Ctrl-C stops it. `carved_chunk_offsets` lists the offsets
-            of physical chunks. Finding no chunk is not an error. A part of a
-            path that can't be read, such as a bad sector, is passed over and counted in
-            `carved_unreadable_bytes`; a file-like object that raises ends the carving with its
+            a log. The scan finds chunks, including fragments and NTFS-compressed chunks,
+            isolated records and template manifests. It omits exact copies of chunks and
+            uses `wevt_cache` for missing templates of isolated records too. It reads the
+            source with the GIL released, and Ctrl-C stops it. `carved_chunk_offsets` lists
+            physical chunk offsets. `carve_report()` describes everything the scan found.
+            The scan counts unreadable parts of a path, such as bad sectors, in
+            `carved_unreadable_bytes`. If a file-like object raises, carving ends with its
             exception. With `mta`, a carved record can get another event's message, as the
             `.MTA` file finds a message by the record's position and ID. Off by default.
+        `scan` (str, keyword only) limits the search with `carve=True`. `None` scans for
+            everything. `"records"` skips manifests in the source. `"chunks"` skips isolated
+            records too, which also prevents most joins of uncompressed fragments.
     
         `messages` (MessageCatalog, str, bytes or `os.PathLike`, optional): event messages from
             provider binaries copied off a Windows system, as a `MessageCatalog` or the path of
@@ -391,7 +395,18 @@ class PyEvtxParser:
         searched for chunks: `0` for a source that reads without errors. Each 4 KiB page with a
         byte that can't be read counts. `None` without `carve`.
         """
-    def __new__(cls, path_or_file_like: typing.Any, number_of_threads: typing.Optional[builtins.int] = None, ansi_codec: typing.Optional[builtins.str] = None, validate_checksums: typing.Optional[builtins.bool] = None, separate_json_attributes: typing.Optional[builtins.bool] = None, indent: typing.Optional[builtins.bool] = None, wevt_cache: typing.Optional[typing.Any] = None, skip_errors: builtins.bool = False, recover_records: builtins.bool = False, mta: typing.Optional[typing.Any] = None, carve: builtins.bool = False, messages: typing.Optional[typing.Any] = None) -> PyEvtxParser: ...
+    def __new__(cls, path_or_file_like: typing.Any, number_of_threads: typing.Optional[builtins.int] = None, ansi_codec: typing.Optional[builtins.str] = None, validate_checksums: typing.Optional[builtins.bool] = None, separate_json_attributes: typing.Optional[builtins.bool] = None, indent: typing.Optional[builtins.bool] = None, wevt_cache: typing.Optional[typing.Any] = None, skip_errors: builtins.bool = False, recover_records: builtins.bool = False, mta: typing.Optional[typing.Any] = None, carve: builtins.bool = False, messages: typing.Optional[typing.Any] = None, *, scan: typing.Optional[typing.Literal['chunks', 'records']] = None) -> PyEvtxParser: ...
+    def carve_report(self) -> typing.Optional[builtins.dict[builtins.str, typing.Any]]:
+        r"""
+        A fresh dict describing the scan, or `None` without `carve=True`.
+        `chunk_origins` lists each chunk's source offset, half-open byte ranges
+        (`extents`) and NTFS compression details. For a chunk assembled from isolated
+        records the offset is `None`. `lone_records` lists those records, their source
+        offsets, chunk numbers and template sources. `template_manifests` lists the
+        manifests found in the source. `unreadable_bytes` counts bytes skipped.
+        Read `lone_record_losses` after exhausting the iterator for final counts.
+        Calling this while the source is being read can raise `RuntimeError`.
+        """
     def chunks(self) -> builtins.list[ChunkHeader]:
         r"""
         chunks(self, /)
