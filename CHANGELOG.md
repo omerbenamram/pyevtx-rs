@@ -8,6 +8,30 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.19.0 - 2026-12-25]
+
+This package now uses [evtx 0.18.0](https://github.com/omerbenamram/evtx/releases/tag/v0.18.0). Install it with `python -m pip install evtx==0.19.0`.
+
+The parser reads records that it used to lose. Records after a record with a damaged size, and records after a record that has the record ID of the last record of its chunk, were lost without an error. A record whose header holds a time past the year 9999 raised an error.
+
+`carve=True` and `from_raw` in the rebuild functions now recover compressed logs that Windows wrote on a volume with clusters smaller than 4 KiB. On excerpts of three such volumes, with 126 records each, 0.18.0 returned 3 records with 512-byte clusters, 40 with 1 KiB and 61 with 2 KiB. This version returns all 126.
+
+A log in a raw source is often in pieces, and the scan looks for the rest of a chunk that is cut short. `carve_report()` now says when that search stopped at a limit, because records of that chunk may then be missing.
+
+```python
+import evtx
+
+parser = evtx.PyEvtxParser("disk.raw", carve=True)
+print(sum(1 for _ in parser.records_json()), "events")
+stopped = parser.carve_report()["searches_stopped"]
+if stopped:
+    print("the source may hold more records of", stopped, "chunks")
+```
+
+Two changes can break a caller. `rebuild` and `rebuild_to_memory` report `incomplete` as `True` for a source with such a stopped search, so a script that takes `incomplete` as a failure can now fail for a source that passed. And for a chunk that NTFS compressed, `extents` and `compressed_len` in `carve_report()` now include the clusters that Windows left free between the pieces of the chunk.
+
+Reading a log takes about 10% less time on one thread. `records()` and `records_json()` were timed on a 30 MB Security log on Linux x86-64, with this version and 0.18.0 built the same way, without the profile that the published wheels for Linux x86-64 are built with. On four threads `records_json()` took 9 to 18% less time and `records()` the same time.
+
 ### Breaking changes
 
 - `rebuild` and `rebuild_to_memory` report `incomplete` as `True` when the search for the rest of a chunk that is cut short stopped at a limit, also when nothing else was lost. Such a source could give `False` before, so a script that takes `incomplete` as a failure now fails for it. Each `from_raw` entry of `report["inputs"]` has the number of these chunks in the new key `searches_stopped`: read it to tell this case from lost records.
