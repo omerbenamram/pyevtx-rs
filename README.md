@@ -121,7 +121,7 @@ For physical chunk `n`, `carved_chunk_offsets[n]` gives its source offset, which
 | `lone_record_losses` | The number of isolated records lost by reason (`too_large`, `unreadable`, `changed`, `unparsable`) and their `total`. The parser reads records again during iteration, so these counts can increase. |
 | `template_manifests` | Each provider manifest's source `offset`, declared `size` and `template_count`. |
 | `unreadable_bytes` | How many source bytes the scan skipped, also available as `carved_unreadable_bytes`. |
-| `searches_stopped` | How many chunks have `search_stopped=True`. When it is not 0, the source may hold more records of these chunks than the parser returns. |
+| `searches_stopped` | How many chunks have `search_stopped=True`. |
 
 Each template has a `source` of `in_record`, `lost_chunk`, `carved_chunk`, `lone_record`, `wevt_cache`, `manifest` or `synthetic`. The template also gives an `offset` and `guid` where available. For a match from elsewhere, `matched_by` is `guid` or `id_and_value_types`. The latter can match another provider's template if its ID and value types coincide.
 

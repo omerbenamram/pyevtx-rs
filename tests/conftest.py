@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Callable
 
 import pytest
 
@@ -33,30 +32,30 @@ def services_cache(tmp_path: Path, repo_root: Path):
     return WevtCache.load(path)
 
 
-@pytest.fixture
-def cut_chunk_image(small_sample: str) -> Callable[[int], bytes]:
-    """Builds an image with a chunk cut in its fourth record, then `copies` pieces that go on
-    with it up to the middle of its sixth record, then `copies` that go on to its end.
+@pytest.fixture(params=[(1, False), (24, True)], ids=["search ends", "search stops"])
+def cut_chunk_image(request: pytest.FixtureRequest, small_sample: str) -> tuple[bytes, bool]:
+    """An image with a chunk that is cut in its fourth record, and whether the search for its
+    rest stops at a limit.
 
-    Each piece has another time in its first whole record, the fifth, so none gives the chunk's
-    CRC32. The search for the rest of the chunk tries a piece from each of the three sectors
-    where the break can be, and at most 16 pieces at one break. With 8 copies those are all of
-    the pieces, in 48 tries, and the search comes to its end. With 24 they are short ones, which
-    lead to a second break with 16 long ones: 96 tries, more than the 64 of a search."""
+    After the cut chunk come pieces that go on with it up to the middle of its sixth record,
+    then as many that go on to its end. Each has another time in its first whole record, so
+    none gives the chunk's CRC32. With one piece of each length the search tries them all and
+    comes to its end. With 24 of each it finds more ways to go on than it tries."""
+    copies, stops = request.param
     chunk = Path(small_sample).read_bytes()[4096:]
-    fifth, sixth, end = 6048, 6496, 8784
-    assert all(chunk[at : at + 4] == b"**\0\0" for at in (fifth, sixth))
-    at_break = 4608
+    end = int.from_bytes(chunk[48:52], "little")
+    records = [512]
+    while records[-1] < end:
+        records.append(records[-1] + int.from_bytes(chunk[records[-1] + 4 :][:4], "little"))
+    fourth, fifth, sixth = records[3:6]
+    # The break is at the first sector boundary in the fourth record.
+    at_break = fourth + -fourth % 512
     rest = bytearray(chunk[at_break:end])
     rest[fifth - at_break + 16] ^= 0x20
-
-    def build(copies: int) -> bytes:
-        short = rest[: sixth + 512 - at_break]
-        image = bytearray()
-        for piece in [chunk[:at_break], *[short] * copies, *[rest] * copies]:
-            # Each piece starts on a 4 KiB boundary, at least 4 KiB after the one before.
-            image += bytes(4096 + -len(image) % 4096)
-            image += piece
-        return bytes(image + bytes(4096))
-
-    return build
+    short = rest[: sixth + 512 - at_break]
+    image = bytearray()
+    for piece in [chunk[:at_break], *[short] * copies, *[rest] * copies]:
+        # Each piece starts on a 4 KiB boundary, at least 4 KiB after the one before.
+        image += bytes(4096 + -len(image) % 4096)
+        image += piece
+    return bytes(image + bytes(4096)), stops

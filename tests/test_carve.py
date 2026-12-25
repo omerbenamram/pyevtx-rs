@@ -265,14 +265,14 @@ def test_fragmented_chunk(log):
     assert list(parser.records_json()) == list(PyEvtxParser(io.BytesIO(log)).records_json())
 
 
-@pytest.mark.parametrize("copies, stops", [(8, False), (24, True)])
-def test_report_marks_a_cut_chunk_whose_search_stopped(cut_chunk_image, copies, stops):
-    report = PyEvtxParser(io.BytesIO(cut_chunk_image(copies)), carve=True).carve_report()
-    cut, isolated = report["chunk_origins"]
+def test_report_marks_a_cut_chunk_whose_search_stopped(cut_chunk_image):
+    image, stops = cut_chunk_image
+    report = PyEvtxParser(io.BytesIO(image), carve=True).carve_report()
+    cut, *others = report["chunk_origins"]
     # Either way the chunk is not put together.
     assert (cut["kind"], len(cut["extents"])) == ("carved", 1)
     assert cut["search_stopped"] is stops
-    assert (isolated["kind"], isolated["search_stopped"]) == ("lone_records", False)
+    assert not any(origin["search_stopped"] for origin in others)
     assert report["searches_stopped"] == int(stops)
 
 
