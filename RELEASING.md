@@ -66,7 +66,7 @@ has nothing of the version, and the run ends as failed.
    ```
 
    `scripts/build_macos_wheels.sh` is what CI runs. A wheel reaches `dist/` only when its tests
-   have passed. `publish.yml` refuses a release that lacks a macOS wheel, and skips a file that
+   have passed. `publish.yml` refuses a release that lacks a file, and skips a file that
    PyPI already has. Ask Omer before this step: it uses his Mac, and it publishes wheels that
    GitHub did not build.
 
