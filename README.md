@@ -9,7 +9,7 @@ Read Windows event logs (`.evtx`) from Python, on any platform. These are the Py
 pip install evtx
 ```
 
-The [documentation](https://dfir.omerba.dev/docs/python/evtx/) shows the common jobs, and has guides: deleted and damaged logs, event messages, timelines, and feeding a SIEM.
+The [documentation](https://dfir.omerba.dev/docs/python/evtx/) shows the common jobs, and has guides such as recovering deleted logs and feeding a SIEM.
 
 This example reads a log from the [`samples`](https://github.com/omerbenamram/pyevtx-rs/tree/master/samples) folder of this repository. Give it the path of your own `.evtx` file instead.
 
