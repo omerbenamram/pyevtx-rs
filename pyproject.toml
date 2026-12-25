@@ -34,6 +34,10 @@ classifiers = [
     "Programming Language :: Rust",
 ]
 
+[project.urls]
+Documentation = "https://dfir.omerba.dev/docs/python/evtx/"
+Repository = "https://github.com/omerbenamram/pyevtx-rs"
+
 [project.optional-dependencies]
 test = ["pytest"]
 dev = ["jupyter", "maturin>=1.15,<2.0"]
