@@ -235,118 +235,33 @@ jobs:
 
   macos:
     runs-on: macos-15
-    # universal2 cross-compiles the x86_64 half; PyO3 needs the version (and
-    # the trailing 't') since it cannot run that interpreter.
-    env:
-      PYO3_CROSS_PYTHON_VERSION: ${{ matrix.python }}
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.14t"]
+        include:
+          - python: "3.10"
+            # The newest version that the abi3 wheel installs on.
+            also-test: "3.14"
+          - python: "3.14t"
     steps:
       - uses: actions/checkout@v6
-      - name: Install Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: ${{ matrix.python }}
-      - name: Install Rust (universal2 targets)
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
-      - uses: PyO3/maturin-action@v1
-        with:
-          maturin-version: "v1.15.0"
-          command: build
-          # maturin v1 uses a synthetic target triple for universal2
-          args: --release --locked -o dist --interpreter python --target universal2-apple-darwin
-      - name: Verify wheel ABI
-        run: python scripts/check_wheel_abi.py "${{ matrix.python }}"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: astral-sh/setup-uv@v8.2.0
+      - name: Build, check and test the wheels
+        run: scripts/build_macos_wheels.sh ${{ matrix.python }} ${{ matrix.also-test }}
       - name: Upload wheels
         uses: actions/upload-artifact@v7
         with:
-          name: wheels-macos-${{ matrix.python }}
+          # Not `wheels-*`, which the release job takes: it does not wait for this job.
+          name: macos-wheels-${{ matrix.python }}
           path: dist
-      - run: pip install -U pytest
-      - run: pip install --no-index --find-links ./dist evtx
-      - run: pytest
-
-  macos-aarch64:
-    runs-on: macos-15
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ["3.10", "3.14t"]
-    steps:
-      - uses: actions/checkout@v6
-      - name: Checkout Rust EVTX (for samples)
-        uses: actions/checkout@v6
-        with:
-          repository: omerbenamram/evtx
-          path: evtx-rs
-      - name: Install Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: ${{ matrix.python }}
-      - name: Build instrumentation wheels
-        uses: PyO3/maturin-action@v1
-        with:
-          maturin-version: "v1.15.0"
-          manylinux: auto
-          command: build
-          # Its own directory: `dist` is what is tested and published.
-          args: --release --locked -o dist-instrumented --interpreter python
-        env:
-          RUSTFLAGS: "-Cprofile-generate=${{ github.workspace }}/pgo-data"
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          target: aarch64-apple-darwin
-          components: llvm-tools
-      - name: Install Xcode
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: latest-stable
-      - name: PGO optimize
-        run: |
-          PATH=$HOME/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/bin/:$PATH
-          pip install --no-index --find-links ./dist-instrumented evtx
-          echo "Running instrumented binary"
-          sudo mkdir -p $PWD/pgo-data
-          sudo chmod -R 777 $PWD/pgo-data
-          for i in $(find $PWD/evtx-rs/samples -name "*.evtx"); do
-              echo "Processing $i"
-              python scripts/evtx_dump.py $i 1>/dev/null
-          done
-          echo "Merging profile data"
-          llvm-profdata merge -o $PWD/pgo-data/merged.profdata $PWD/pgo-data
-          # The optimized wheel has the same version, which pip would leave in place.
-          pip uninstall -y evtx
-      - name: Build Optimized Wheels
-        uses: PyO3/maturin-action@v1
-        with:
-          maturin-version: "v1.15.0"
-          command: build
-          args: --release --locked -o dist --interpreter python
-        env:
-          RUSTFLAGS: "-Cprofile-use=${{ github.workspace }}/pgo-data/merged.profdata"
-      - name: Verify wheel ABI
-        run: python scripts/check_wheel_abi.py "${{ matrix.python }}"
-      - name: Upload wheels
-        uses: actions/upload-artifact@v7
-        with:
-          name: wheels-macos-aarch64-${{ matrix.python }}
-          path: dist
-      - run: pip install -U pytest
-      - run: pip install --no-index --find-links ./dist evtx
-      - run: pytest
 
   # The abi3 wheel is built with Python 3.10 and installs on every later version. The jobs
   # above test it on 3.10; this one tests the same wheels, without rebuilding them, on the
-  # other versions for Linux and on the newest for Windows and macOS.
+  # other versions for Linux and on the newest for Windows. The macos job does so for its own.
   test-abi3:
     name: Test abi3 wheel (${{ matrix.os }}, Python ${{ matrix.python }})
-    needs: [linux, windows, macos-aarch64]
+    needs: [linux, windows]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -358,9 +273,6 @@ jobs:
           - os: windows-latest
             python: "3.14"
             wheels: wheels-windows-3.10
-          - os: macos-15
-            python: "3.14"
-            wheels: wheels-macos-aarch64-3.10
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -411,16 +323,16 @@ jobs:
           name: sdist
           path: dist/*.tar.gz
 
+  # Does not wait for the macOS wheels: GitHub sometimes has no Mac for a job, and cancels the job
+  # after 15 minutes. release-macos and publish-macos add them.
   release:
     name: Release
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
     needs:
       [
-        macos,
         windows,
         linux,
-        macos-aarch64,
         linux-arm64,
         linux-aarch64-musl,
         linux-x86_64-musl,
@@ -455,7 +367,33 @@ jobs:
             --title "$GITHUB_REF_NAME" --notes-file notes.md --generate-notes
       - name: Install uv
         uses: astral-sh/setup-uv@v8.2.0
+      # Without the sdist, which goes with the macOS wheels: publish-macos.yml says why.
       - name: Publish to PyPI
         env:
           UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
-        run: uv publish --check-url https://pypi.org/simple/ ./wheels/*.whl ./sdist/*.tar.gz
+        run: uv publish --check-url https://pypi.org/simple/ ./wheels/*.whl
+
+  release-macos:
+    name: Add the macOS wheels to the GitHub release
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [release, macos]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: wheels
+          pattern: macos-wheels-*
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$GITHUB_REF_NAME" wheels/*.whl --clobber
+
+  publish-macos:
+    name: Publish the macOS wheels
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: release-macos
+    uses: ./.github/workflows/publish-macos.yml
+    secrets: inherit
