@@ -1,0 +1,46 @@
+name: Publish to PyPI
+
+# Publishes the wheels and the sdist of a GitHub release to PyPI. ci.yml calls this once the
+# wheels from GitHub's Macs are on the release. When GitHub had no Mac, add wheels from another
+# one and run this on the tag: RELEASING.md says how.
+#
+# PyPI gets a version all at once, and cannot be undone. A version that is there without its
+# macOS wheels breaks projects with a lock file: `uv lock` and Poetry take the newest version
+# whatever files it has, and an install from that lock file then fails on a Mac.
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release to publish. Leave empty on a run that is on the tag itself.
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish to PyPI
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the files from the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: gh release download "$TAG" --dir dist --pattern '*.whl' --pattern '*.tar.gz'
+      # A wheel is named <package>-<version>-<python>-<abi>-<platform>.whl.
+      - name: Check that every Python with a Linux wheel has a macOS wheel
+        run: |
+          pythons() { ls dist | sed -n "s/^[^-]*-[^-]*-\([^-]*-[^-]*\)-$1.*\.whl$/\1/p" | sort -u; }
+          ls dist
+          if [ -z "$(pythons macosx)" ] || [ "$(pythons macosx)" != "$(pythons manylinux)" ]; then
+            echo "The release has macOS wheels for [$(pythons macosx | xargs)] and Linux wheels for [$(pythons manylinux | xargs)]." >&2
+            echo "Nothing was published. RELEASING.md says how the macOS wheels reach the release." >&2
+            exit 1
+          fi
+          ls dist/*.tar.gz > /dev/null
+      - uses: astral-sh/setup-uv@v8.2.0
+      - name: Publish to PyPI
+        env:
+          UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+        run: uv publish --check-url https://pypi.org/simple/ dist/*

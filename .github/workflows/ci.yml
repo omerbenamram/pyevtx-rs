@@ -323,10 +323,11 @@ jobs:
           name: sdist
           path: dist/*.tar.gz
 
-  # Does not wait for the macOS wheels: GitHub sometimes has no Mac for a job, and cancels the job
-  # after 15 minutes. release-macos and publish-macos add them.
+  # Does not wait for the macOS wheels: GitHub sometimes has no Mac for a job. `release-macos`
+  # adds them. PyPI is not here: it gets a version all at once, in `publish`, when the macOS
+  # wheels are on the GitHub release too.
   release:
-    name: Release
+    name: GitHub release
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
     needs:
@@ -352,7 +353,6 @@ jobs:
         with:
           name: sdist
           path: sdist
-      # Before PyPI, which can't be undone.
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -365,13 +365,6 @@ jobs:
           scripts/release-notes.sh "$GITHUB_REF_NAME" > notes.md
           gh release create "$GITHUB_REF_NAME" wheels/*.whl sdist/*.tar.gz --verify-tag \
             --title "$GITHUB_REF_NAME" --notes-file notes.md --generate-notes
-      - name: Install uv
-        uses: astral-sh/setup-uv@v8.2.0
-      # Without the sdist, which goes with the macOS wheels: publish-macos.yml says why.
-      - name: Publish to PyPI
-        env:
-          UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
-        run: uv publish --check-url https://pypi.org/simple/ ./wheels/*.whl
 
   release-macos:
     name: Add the macOS wheels to the GitHub release
@@ -386,14 +379,24 @@ jobs:
           path: wheels
           pattern: macos-wheels-*
           merge-multiple: true
+      # A wheel that is on the release stays as it is: it may have come from another Mac, as
+      # RELEASING.md describes, and PyPI may already have it.
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release upload "$GITHUB_REF_NAME" wheels/*.whl --clobber
+        run: |
+          released=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')
+          for file in wheels/*.whl; do
+            if grep -qxF "${file#wheels/}" <<<"$released"; then
+              echo "${file#wheels/} is already on the release."
+            else
+              gh release upload "$GITHUB_REF_NAME" "$file"
+            fi
+          done
 
-  publish-macos:
-    name: Publish the macOS wheels
+  publish:
+    name: Publish to PyPI
     if: startsWith(github.ref, 'refs/tags/')
     needs: release-macos
-    uses: ./.github/workflows/publish-macos.yml
+    uses: ./.github/workflows/publish.yml
     secrets: inherit

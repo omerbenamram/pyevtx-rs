@@ -16,10 +16,13 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 for version in "${versions[@]}"; do
     # uv may answer "3.14" with a free-threaded Python when one is installed, and an abi3 wheel
-    # does not load there. "+gil" asks for the standard build.
+    # does not load there. "+gil" asks for the standard build, but does not fetch a missing one.
     case "$version" in
     *t) request=$version ;;
-    *) request=$version+gil ;;
+    *)
+        uv python install "$version"
+        request=$version+gil
+        ;;
     esac
     uv venv --python "$request" "$work/venv-$version"
     uv pip install --python "$work/venv-$version" pytest

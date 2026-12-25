@@ -18,49 +18,58 @@ This project is published to PyPI as `evtx`. Its version is independent of the `
    `CHANGELOG.md`. That section becomes the GitHub release's notes, followed by GitHub's list of
    merged PRs, and CI fails the PR without it.
 4. Merge it when the `macos` jobs have passed on its last commit, or
-   `scripts/build_macos_wheels.sh` has on Omer's Mac when GitHub had no Mac for them. The other
-   wheels are published without waiting for a Mac, and a version cannot be replaced.
+   `scripts/build_macos_wheels.sh` has on Omer's Mac when GitHub had no Mac for them. A macOS
+   failure after the merge keeps the version off PyPI, but its tag is spent.
 
 The merge runs `.github/workflows/auto-tag.yml`. It sees a `Cargo.toml` version with no tag,
 pushes the `X.Y.Z` tag on the merge commit, and runs `.github/workflows/ci.yml` on the tag. Once
 every Linux and Windows wheel job, the tests of the abi3 wheel on the other Python versions and
 the source distribution's job pass, its `release` job creates the GitHub release, with the wheels
-and the sdist attached and the version's notes, then publishes the wheels to PyPI with
-`uv publish`. The macOS wheels then join the GitHub release and go to PyPI, together with the
-sdist. If the version has no notes in `CHANGELOG.md`, auto-tag fails without tagging it; merging a
-PR that adds them runs it again.
+and the sdist attached and the version's notes. The macOS wheels then join the GitHub release,
+and `publish.yml` publishes every file of the release to PyPI with `uv publish`. If the version
+has no notes in `CHANGELOG.md`, auto-tag fails without tagging it; merging a PR that adds them
+runs it again.
+
+PyPI gets a version all at once. A version that is there without its macOS wheels breaks
+projects with a lock file: `uv lock` and Poetry take the newest version whatever files it has,
+and an install from that lock file then fails on a Mac.
 
 Pushing an `X.Y.Z` tag by hand still runs `ci.yml` directly; auto-tag then skips that version
 because the tag exists. If auto-tag pushed the tag but no release started, run `ci.yml` on the
 tag from the Actions tab. To retry a failed release, re-run the failed jobs of its `ci.yml` run.
 If it failed because of the code, leave the tag where it is and ship the fix as the next patch
-release; the PyPI publish runs last, so that version never reached PyPI.
+release; the PyPI publish runs last and takes every file at once, so that version never reached
+PyPI.
 
 ## When GitHub has no Mac
 
-GitHub sometimes has no Mac for a job. It cancels the job after 15 minutes, with no steps and no
-logs. The release goes out without the macOS wheels and without the sdist on PyPI, and its run
-ends as failed. Until they follow, `pip install` on a Mac installs the version before.
-PyPI refuses new files for a release that is older than 14 days, so do not leave it.
+GitHub sometimes has no Mac for a job. The job stays in the queue, and in the end GitHub cancels
+it, with no steps and no logs. The GitHub release then has every file but the macOS wheels, PyPI
+has nothing of the version, and the run ends as failed.
 
-1. Re-run the failed jobs of the run. If there is still no Mac, try again after one hour and
-   after four.
-2. If those runs got no Mac either, build the wheels on Omer's Mac. This builds, tests and
-   publishes them:
+1. Re-run the failed jobs of the run. If a `macos` job is still in the queue after an hour,
+   cancel the run first.
+2. If that run got no Mac either, build the wheels on Omer's Mac. This builds and tests them,
+   adds them to the GitHub release and publishes the release to PyPI:
 
    ```sh
    (
      set -e
-     export VERSION=X.Y.Z
+     VERSION=X.Y.Z
      git clone --depth 1 --branch "$VERSION" https://github.com/omerbenamram/pyevtx-rs "/tmp/pyevtx-rs-$VERSION"
      cd "/tmp/pyevtx-rs-$VERSION"
      scripts/build_macos_wheels.sh 3.10 3.14
      scripts/build_macos_wheels.sh 3.14t
      gh release upload "$VERSION" dist/*.whl
-     gh workflow run publish-macos.yml --ref "$VERSION"
+     gh workflow run publish.yml --ref "$VERSION"
    )
    ```
 
    `scripts/build_macos_wheels.sh` is what CI runs. A wheel reaches `dist/` only when its tests
-   have passed. `publish-macos.yml` publishes the macOS wheels and the sdist of the GitHub
-   release to PyPI.
+   have passed. `publish.yml` refuses a release that lacks a macOS wheel, and skips a file that
+   PyPI already has. Ask Omer before this step: it uses his Mac, and it publishes wheels that
+   GitHub did not build.
+
+If `publish.yml` itself fails on the tag, fix it on `master` and publish from there:
+`gh workflow run publish.yml -f tag=X.Y.Z`. It publishes like a run on the tag, so it needs the
+same go-ahead.
