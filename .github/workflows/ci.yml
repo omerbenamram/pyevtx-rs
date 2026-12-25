@@ -233,27 +233,19 @@ jobs:
       - run: pip install --no-index --find-links ./dist evtx
       - run: pytest
 
+  # One job for all four wheels, so that it needs one Mac: GitHub is often short of them.
   macos:
     runs-on: macos-15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - python: "3.10"
-            # The newest version that the abi3 wheel installs on.
-            also-test: "3.14"
-          - python: "3.14t"
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
       - uses: astral-sh/setup-uv@v8.2.0
       - name: Build, check and test the wheels
-        run: scripts/build_macos_wheels.sh ${{ matrix.python }} ${{ matrix.also-test }}
+        run: scripts/build_macos_wheels.sh
       - name: Upload wheels
         uses: actions/upload-artifact@v7
         with:
           # Not `wheels-*`, which the release job takes: it does not wait for this job.
-          name: macos-wheels-${{ matrix.python }}
+          name: macos-wheels
           path: dist
 
   # The abi3 wheel is built with Python 3.10 and installs on every later version. The jobs
@@ -376,9 +368,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
+          name: macos-wheels
           path: wheels
-          pattern: macos-wheels-*
-          merge-multiple: true
       # A wheel that is on the release stays as it is: it may have come from another Mac, as
       # RELEASING.md describes, and PyPI may already have it.
       - env:

@@ -4,9 +4,7 @@ name: Publish to PyPI
 # wheels from GitHub's Macs are on the release. When GitHub had no Mac, add wheels from another
 # one and run this on the tag: RELEASING.md says how.
 #
-# PyPI gets a version all at once, and cannot be undone. A version that is there without its
-# macOS wheels breaks projects with a lock file: `uv lock` and Poetry take the newest version
-# whatever files it has, and an install from that lock file then fails on a Mac.
+# PyPI gets a version all at once, and cannot be undone: RELEASING.md says why.
 on:
   workflow_call:
   workflow_dispatch:
@@ -22,40 +20,16 @@ jobs:
     name: Publish to PyPI
     runs-on: ubuntu-latest
     steps:
+      # For the script of the check. On a run from `master` with a tag, it is the one of `master`.
+      - uses: actions/checkout@v6
       - name: Download the files from the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: gh release download "$TAG" --dir dist --pattern '*.whl' --pattern '*.tar.gz'
-      # A wheel is named <package>-<version>-<python>-<abi>-<platform>.whl. The release must have
-      # one for each of these platforms, for CPython 3.10+ (abi3) and for free-threaded 3.14, and
-      # the sdist, and nothing else.
       - name: Check that the release has every file
-        env:
-          PLATFORMS: >-
-            macosx_*_arm64 macosx_*_universal2 manylinux_*_x86_64 manylinux_*_aarch64
-            musllinux_*_x86_64 musllinux_*_aarch64 win_amd64
-        run: |
-          shopt -s nullglob
-          ls dist
-          complete=true
-          # expect <what> <the files that match>
-          expect() {
-            [ $# -eq 2 ] || { echo "The release has $(($# - 1)) files for $1, not one." >&2; complete=false; }
-          }
-          expect "the sdist" dist/*.tar.gz
-          count=1
-          read -ra platforms <<<"$PLATFORMS"
-          for python in cp310-abi3 cp314-cp314t; do
-            for platform in "${platforms[@]}"; do
-              expect "$python on $platform" dist/*-"$python"-$platform.whl
-              count=$((count + 1))
-            done
-          done
-          files=(dist/*)
-          [ ${#files[@]} -eq "$count" ] || { echo "The release has ${#files[@]} wheels and sdists, not $count." >&2; complete=false; }
-          $complete || { echo "Nothing was published. RELEASING.md says how the macOS wheels reach the release." >&2; exit 1; }
+        run: python3 scripts/check_wheel_abi.py --release dist
       - uses: astral-sh/setup-uv@v8.2.0
       - name: Publish to PyPI
         env:
