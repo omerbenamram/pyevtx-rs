@@ -169,6 +169,14 @@ def test_damaged_header_checksums_and_recovery(small_sample):
     assert logs == {}
 
 
+def test_report_counts_searches_that_stopped(cut_chunk_image, small_sample):
+    image, stops = cut_chunk_image
+    report, _ = evtx.rebuild_to_memory(from_log=small_sample, from_raw=io.BytesIO(image))
+    log, carve = report["inputs"]
+    assert "searches_stopped" not in log
+    assert carve["searches_stopped"] == int(stops)
+
+
 def test_invalid_inputs_do_not_create_output(small_sample, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     output = tmp_path / "logs"

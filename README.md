@@ -116,11 +116,12 @@ For physical chunk `n`, `carved_chunk_offsets[n]` gives its source offset, which
 
 | Key | What it contains |
 | --- | --- |
-| `chunk_origins` | One entry per chunk, indexed by chunk number. A chunk with `kind="carved"` has a source `offset` and ordered `extents`, each a `(start, end)` pair of byte offsets excluding the end. A chunk with `kind="lone_records"` has `offset=None` and no extents. For NTFS-compressed chunks, `compression` gives `compressed_len` and `cluster_size` in bytes. An unknown cluster size is `None`. |
+| `chunk_origins` | One entry per chunk, indexed by chunk number. A chunk with `kind="carved"` has a source `offset` and ordered `extents`, each a `(start, end)` pair of byte offsets excluding the end. A chunk with `kind="lone_records"` has `offset=None` and no extents. For NTFS-compressed chunks, `compression` gives `compressed_len` and `cluster_size` in bytes. An unknown cluster size is `None`. Windows can leave clusters free between the compressed pieces of a chunk: `extents` and `compressed_len` include them, and other data can be in them. `search_stopped` is `True` when the chunk is cut short and the search for its rest stopped at a limit. Records of that chunk may then be missing. `False` does not prove that the source holds no more of the chunk. |
 | `lone_records` | Isolated records in source order. Each has an `offset`, `size`, `event_record_id`, `timestamp`, assigned `chunk` (`None` if too large), `template`, `nested_templates` and `has_synthetic_template`. |
 | `lone_record_losses` | The number of isolated records lost by reason (`too_large`, `unreadable`, `changed`, `unparsable`) and their `total`. The parser reads records again during iteration, so these counts can increase. |
 | `template_manifests` | Each provider manifest's source `offset`, declared `size` and `template_count`. |
 | `unreadable_bytes` | How many source bytes the scan skipped, also available as `carved_unreadable_bytes`. |
+| `searches_stopped` | How many chunks have `search_stopped=True`. |
 
 Each template has a `source` of `in_record`, `lost_chunk`, `carved_chunk`, `lone_record`, `wevt_cache`, `manifest` or `synthetic`. The template also gives an `offset` and `guid` where available. For a match from elsewhere, `matched_by` is `guid` or `id_and_value_types`. The latter can match another provider's template if its ID and value types coincide.
 
@@ -144,7 +145,15 @@ if report["incomplete"]:
     for source in report["inputs"]:
         if source["error"]:
             print(source["label"], source["error"])
+        if source.get("searches_stopped"):
+            print(source["label"], "may hold more records")
 ```
+
+`incomplete` is `True` when an input could not be read in full, when records were
+lost, or when the search for the rest of a chunk that is cut short stopped at a
+limit. In the last case records of that chunk may be missing without being counted
+in `records_lost`. Each `from_raw` entry of `inputs` counts these chunks in
+`searches_stopped`.
 
 The returned dict matches `rebuilt/rebuild-report.json`. A missing input leaves
 the other inputs usable. Copies count as duplicates. Different records with the

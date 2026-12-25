@@ -287,6 +287,9 @@ impl PyEvtxParser {
     /// records the offset is `None`. `lone_records` lists those records, their source
     /// offsets, chunk numbers and template sources. `template_manifests` lists the
     /// manifests found in the source. `unreadable_bytes` counts bytes skipped.
+    /// `search_stopped` in an entry of `chunk_origins` is `True` when the chunk is cut
+    /// short and the search for its rest stopped at a limit, so records of that chunk may
+    /// be missing. `searches_stopped` counts these chunks.
     /// Read `lone_record_losses` after exhausting the iterator for final counts.
     /// Calling this while the source is being read can raise `RuntimeError`.
     #[gen_stub(override_return_type(type_repr = "typing.Optional[builtins.dict[builtins.str, typing.Any]]", imports = ("typing", "builtins")))]
