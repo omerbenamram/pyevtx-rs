@@ -30,8 +30,6 @@ if stopped:
 
 Two changes can break a caller that reads `incomplete` from a rebuild report, or `extents` and `compressed_len` from `carve_report()`: see "Breaking changes" below.
 
-The wheels that are built without a profile read a log faster: those for Windows, Linux ARM64 and Linux with musl, the universal2 wheels for macOS, and a build from the sdist. On a 30 MB Security log on Linux x86-64, `records()` and `records_json()` on one thread took 4 to 12% less time than version 0.18.0 of this package built the same way. The wheels for Linux x86-64 with glibc and for macOS on Apple silicon are built with a profile, and they were not timed.
-
 ### Breaking changes
 
 - `rebuild` and `rebuild_to_memory` report `incomplete` as `True` when the search for the rest of a chunk that is cut short stopped at a limit, also when nothing else was lost. Such a source could give `False` before, so a script that takes `incomplete` as a failure now fails for it. Each `from_raw` entry of `report["inputs"]` has the number of these chunks in the new key `searches_stopped`: read it to tell this case from lost records.
@@ -43,7 +41,7 @@ The wheels that are built without a profile read a log faster: those for Windows
 
 ### Changed
 
-- This package now uses [evtx 0.18.0](https://github.com/omerbenamram/evtx/releases/tag/v0.18.0), which reads records faster in a build without a profile: the introduction of this section has the numbers.
+- This package now uses [evtx 0.18.0](https://github.com/omerbenamram/evtx/releases/tag/v0.18.0). A build without a profile reads a log in less time with it: on a 30 MB Security log on Linux x86-64 with glibc, `records()` and `records_json()` on one thread took 4 to 13% less time than version 0.18.0 of this package built the same way. No published wheel was timed. The wheels for Linux x86-64 with glibc and for macOS on Apple silicon are built with a profile. The other wheels and a build from the sdist are built without one, for other platforms.
 
 ### Fixed
 
