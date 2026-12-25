@@ -12,25 +12,25 @@ and this project adheres to
 
 This package now uses [evtx 0.18.0](https://github.com/omerbenamram/evtx/releases/tag/v0.18.0). Install it with `python -m pip install evtx==0.19.0`.
 
-The parser reads records that it used to lose. Records after a record with a damaged size, and records after a record that has the record ID of the last record of its chunk, were lost without an error. A record whose header holds a time past the year 9999 raised an error.
+The parser reads records that it used to lose. Records after a record with a damaged size were lost without an error. So were the records after a record with the same record ID as the last record of its chunk. A record whose header holds a time past the year 9999 raised an error.
 
-`carve=True` and `from_raw` in the rebuild functions now recover compressed logs that Windows wrote on a volume with clusters smaller than 4 KiB. On excerpts of three such volumes, with 126 records each, 0.18.0 returned 3 records with 512-byte clusters, 40 with 1 KiB and 61 with 2 KiB. This version returns all 126.
+`carve=True` and `from_raw` in the rebuild functions now recover compressed logs that Windows wrote on a volume with clusters smaller than 4 KiB. On excerpts of three such volumes, with 126 records each, version 0.18.0 of this package returned 3 records with 512-byte clusters, 40 with 1 KiB and 61 with 2 KiB. This version returns all 126.
 
-A log in a raw source is often in pieces, and the scan looks for the rest of a chunk that is cut short. `carve_report()` now says when that search stopped at a limit, because records of that chunk may then be missing.
+A log in a raw source is often fragmented, so the parser searches for the rest of a chunk that is cut short. `carve_report()` now says when that search stopped at a limit, because records of that chunk may then be missing.
 
 ```python
 import evtx
 
 parser = evtx.PyEvtxParser("disk.raw", carve=True)
-print(sum(1 for _ in parser.records_json()), "events")
+print(sum(1 for _ in parser.records_json()), "records")
 stopped = parser.carve_report()["searches_stopped"]
 if stopped:
-    print("the source may hold more records of", stopped, "chunks")
+    print(stopped, "chunks may be missing records")
 ```
 
-Two changes can break a caller. `rebuild` and `rebuild_to_memory` report `incomplete` as `True` for a source with such a stopped search, so a script that takes `incomplete` as a failure can now fail for a source that passed. And for a chunk that NTFS compressed, `extents` and `compressed_len` in `carve_report()` now include the clusters that Windows left free between the pieces of the chunk.
+Two changes can break a caller that reads `incomplete` from a rebuild report, or `extents` and `compressed_len` from `carve_report()`: see "Breaking changes" below.
 
-Reading a log takes about 10% less time on one thread. `records()` and `records_json()` were timed on a 30 MB Security log on Linux x86-64, with this version and 0.18.0 built the same way, without the profile that the published wheels for Linux x86-64 are built with. On four threads `records_json()` took 9 to 18% less time and `records()` the same time.
+The wheels that are built without a profile read a log faster: those for Windows, Linux ARM64 and Linux with musl, the universal2 wheels for macOS, and a build from the sdist. On a 30 MB Security log on Linux x86-64, `records()` and `records_json()` on one thread took 4 to 12% less time than version 0.18.0 of this package built the same way. The wheels for Linux x86-64 with glibc and for macOS on Apple silicon are built with a profile, and they were not timed.
 
 ### Breaking changes
 
@@ -43,7 +43,7 @@ Reading a log takes about 10% less time on one thread. `records()` and `records_
 
 ### Changed
 
-- This package now uses [evtx 0.18.0](https://github.com/omerbenamram/evtx/releases/tag/v0.18.0).
+- This package now uses [evtx 0.18.0](https://github.com/omerbenamram/evtx/releases/tag/v0.18.0), which reads records faster in a build without a profile: the introduction of this section has the numbers.
 
 ### Fixed
 
