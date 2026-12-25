@@ -169,6 +169,20 @@ def test_damaged_header_checksums_and_recovery(small_sample):
     assert logs == {}
 
 
+@pytest.mark.parametrize("copies, stopped", [(8, 0), (24, 1)])
+def test_report_counts_searches_that_stopped(cut_chunk_image, small_sample, tmp_path, copies, stopped):
+    image = tmp_path / "image.bin"
+    image.write_bytes(cut_chunk_image(copies))
+    report, _ = evtx.rebuild_to_memory(from_log=small_sample, from_raw=image)
+    log, carve = report["inputs"]
+    assert "searches_stopped" not in log
+    assert carve["searches_stopped"] == stopped
+    # The record that the break cuts is lost in both images.
+    assert report["records_lost"] == 1
+    assert report["incomplete"] is True
+    assert evtx.rebuild(from_log=small_sample, from_raw=image, output=tmp_path / "logs") == report
+
+
 def test_invalid_inputs_do_not_create_output(small_sample, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     output = tmp_path / "logs"

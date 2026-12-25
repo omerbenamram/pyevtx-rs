@@ -8,6 +8,28 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `PyEvtxParser.carve_report()` says when records may be missing because a search stopped. A log in a raw source is often in pieces, and the scan looks for the rest of a chunk that is cut short. That search has limits. Each entry of `chunk_origins` now has `search_stopped`, which is `True` when a limit stopped the search for the rest of that chunk, and the new key `searches_stopped` counts these chunks. When it is not 0, the source may hold more records of these chunks than the parser returns.
+
+### Changed
+
+- This package now uses [evtx 0.18.0](https://github.com/omerbenamram/evtx/releases/tag/v0.18.0).
+- `rebuild` and `rebuild_to_memory` report `incomplete` as `True` when the search for the rest of a cut chunk stopped at a limit, also when nothing else was lost. Such a source could give `False` before. Each `from_raw` entry of `report["inputs"]` has the number of these chunks in the new key `searches_stopped`. A script that takes `incomplete` as a failure can now see it for a source that used to pass.
+- For a chunk that NTFS compressed, `extents` and `compressed_len` in `carve_report()` now include the clusters that Windows left free between the compressed pieces of the chunk. So `compressed_len` can be larger than the 65,536 bytes of a chunk, and the ranges can hold data that is not the chunk's.
+
+### Fixed
+
+- A record whose header holds a time past the year 9999 is read like any other. The parser raised `RuntimeError` for it, or left it out with a warning with `skip_errors=True`, and a rebuild lost it. Python now gets the record with the `timestamp` `9999-12-30T22:00:00.999999999Z UTC`, the latest time that the parser can hold, in place of the time that is stored. A rebuild report gives the same time, without the ` UTC`.
+- Records after a record with a damaged size are read. When the size was too large, the parser skipped the whole records inside it without an error, also with `recover_records=True`.
+- `recover_records=True` recovers a deleted record that starts inside the end of a live one, as a chunk that was copied while Windows wrote to it can have.
+- A chunk is read to its last record when an earlier record has the same record ID as the last one. The parser stopped at the earlier record without an error, and `recover_records=True` returned the rest with `recovered` set to `True`. They are now live records, with `recovered` set to `False`.
+- A log whose file header gives a wrong size for itself is read like any other. When the log was shorter than that size, reading its records raised `RuntimeError`. A longer log lost the error for a damaged last chunk, and `recover_records=True` recovered nothing from that chunk.
+- `carve=True` and `from_raw` in both rebuild functions recover compressed logs from NTFS volumes that Windows wrote with clusters smaller than 4 KiB. The scan missed most of their records, because it did not look past the clusters that Windows leaves free between the compressed pieces of a log.
+- `carve=True` and `from_raw` no longer mix two chunks of a compressed log that is fragmented on the volume. A record at the break could come out with text from both chunks, followed by the records of the other chunk.
+- `carve=True` and `from_raw` no longer take the bytes after a cut compressed chunk for the chunk's own when a record of another log lies there. Those bytes came out as records of the chunk, some with wrong values, and records that the chunk never had were reported as lost.
+- `carve=True`, `rebuild` and `rebuild_to_memory` work when the system refuses to start a thread, as it does at a limit on the threads of a user or of a container. They raised `pyo3_runtime.PanicException`.
+
 ## [0.18.0 - 2026-12-12]
 
 This package now uses [evtx 0.17.0](https://github.com/omerbenamram/evtx/releases/tag/v0.17.0).

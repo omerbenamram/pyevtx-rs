@@ -130,6 +130,7 @@ impl Carved {
                 })
                 .collect(),
             unreadable_bytes: self.unreadable_bytes,
+            searches_stopped: carver.searches_stopped(),
         })
     }
 }
@@ -166,6 +167,7 @@ pub(crate) struct Report {
     lone_record_losses: Losses,
     template_manifests: Vec<Manifest>,
     unreadable_bytes: u64,
+    searches_stopped: u64,
 }
 
 #[derive(IntoPyObject)]
@@ -174,6 +176,7 @@ struct Origin {
     offset: Option<u64>,
     extents: Vec<(u64, u64)>,
     compression: Option<Compression>,
+    search_stopped: bool,
 }
 
 impl From<ChunkOrigin<'_>> for Origin {
@@ -188,6 +191,7 @@ impl From<ChunkOrigin<'_>> for Origin {
                         compressed_len: c.compressed_len,
                         cluster_size: c.cluster_size,
                     }),
+                    search_stopped: chunk.search_stopped,
                 }
             }
             ChunkOrigin::LoneRecords => "lone_records",
@@ -198,6 +202,7 @@ impl From<ChunkOrigin<'_>> for Origin {
             offset: None,
             extents: vec![],
             compression: None,
+            search_stopped: false,
         }
     }
 }

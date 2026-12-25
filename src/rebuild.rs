@@ -34,6 +34,9 @@ gen_type_alias_from_python!(
 /// Give `from_log` EVTX paths, `from_raw` raw sources to scan, or both. Each
 /// accepts a single path or an iterable. With `from_raw`, a `wevt_cache` can
 /// supply templates for lone records. Check `report["incomplete"]` for losses.
+/// It is also `True` when a raw source has a chunk that is cut short and the search for
+/// its rest stopped at a limit, as records of it may be missing. `searches_stopped` in
+/// that source's entry of `report["inputs"]` counts these chunks.
 /// Existing files raise FileExistsError unless `overwrite=True`. Input and
 /// cache paths stay protected. A fatal I/O error raises OSError with the
 /// report so far in its `report` attribute.
@@ -86,7 +89,8 @@ pub(crate) fn rebuild<'py>(
 /// Accepts the same inputs and parsing options as `rebuild`, plus seekable binary
 /// streams such as io.BytesIO in either input. Streams stay open and may be read
 /// more than once. Their labels are `from_log[0]`, `from_raw[0]`, etc.
-/// Check `report["incomplete"]` for skipped inputs and lost data. A fatal error
+/// Check `report["incomplete"]` for skipped inputs and lost data. As with `rebuild`, it is
+/// also `True` when `searches_stopped` of a raw source is not 0. A fatal error
 /// rereading a path raises OSError with `report` and `files` for completed logs.
 /// Exceptions raised by a Python stream propagate to the caller.
 #[gen_stub_pyfunction(module = "evtx._native")]

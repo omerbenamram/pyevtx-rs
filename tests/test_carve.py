@@ -153,10 +153,12 @@ def test_only_physical_chunks_have_source_offsets(log):
     assert report["unreadable_bytes"] == 0
     physical, generated = report["chunk_origins"]
     assert physical == {
-        "kind": "carved", "offset": 0, "extents": [(0, CHUNK_SIZE)], "compression": None
+        "kind": "carved", "offset": 0, "extents": [(0, CHUNK_SIZE)], "compression": None,
+        "search_stopped": False,
     }
     assert generated == {
-        "kind": "lone_records", "offset": None, "extents": [], "compression": None
+        "kind": "lone_records", "offset": None, "extents": [], "compression": None,
+        "search_stopped": False,
     }
     (found,) = report["lone_records"]
     assert (found["offset"], found["size"], found["chunk"]) == (CHUNK_SIZE, len(lone), 1)
@@ -259,7 +261,19 @@ def test_fragmented_chunk(log):
     parser = PyEvtxParser(io.BytesIO(image), carve=True)
     (origin,) = parser.carve_report()["chunk_origins"]
     assert origin["extents"] == [(0, 4096), (8192, len(image))]
+    assert origin["search_stopped"] is False
     assert list(parser.records_json()) == list(PyEvtxParser(io.BytesIO(log)).records_json())
+
+
+@pytest.mark.parametrize("copies, stops", [(8, False), (24, True)])
+def test_report_marks_a_cut_chunk_whose_search_stopped(cut_chunk_image, copies, stops):
+    report = PyEvtxParser(io.BytesIO(cut_chunk_image(copies)), carve=True).carve_report()
+    cut, isolated = report["chunk_origins"]
+    # Either way the chunk is not put together.
+    assert (cut["kind"], len(cut["extents"])) == ("carved", 1)
+    assert cut["search_stopped"] is stops
+    assert (isolated["kind"], isolated["search_stopped"]) == ("lone_records", False)
+    assert report["searches_stopped"] == int(stops)
 
 
 @pytest.mark.skipif(not SAMPLES, reason="needs the Rust parser's NTFS fixtures")
