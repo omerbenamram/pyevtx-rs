@@ -8,6 +8,28 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.19.0 - 2026-12-25]
+
+This package now uses [evtx 0.18.0](https://github.com/omerbenamram/evtx/releases/tag/v0.18.0). Install it with `python -m pip install evtx==0.19.0`.
+
+The parser reads records that it used to lose. Records after a record with a damaged size were lost without an error. So were the records after a record with the same record ID as the last record of its chunk. A record whose header holds a time past the year 9999 raised an error.
+
+`carve=True` and `from_raw` in the rebuild functions now recover compressed logs that Windows wrote on a volume with clusters smaller than 4 KiB. On excerpts of three such volumes, with 126 records each, version 0.18.0 of this package returned 3 records with 512-byte clusters, 40 with 1 KiB and 61 with 2 KiB. This version returns all 126.
+
+A log in a raw source is often fragmented, so the parser searches for the rest of a chunk that is cut short. `carve_report()` now says when that search stopped at a limit, because records of that chunk may then be missing.
+
+```python
+import evtx
+
+parser = evtx.PyEvtxParser("disk.raw", carve=True)
+print(sum(1 for _ in parser.records_json()), "records")
+stopped = parser.carve_report()["searches_stopped"]
+if stopped:
+    print(stopped, "chunks may be missing records")
+```
+
+Two changes can break a caller that reads `incomplete` from a rebuild report, or `extents` and `compressed_len` from `carve_report()`: see "Breaking changes" below.
+
 ### Breaking changes
 
 - `rebuild` and `rebuild_to_memory` report `incomplete` as `True` when the search for the rest of a chunk that is cut short stopped at a limit, also when nothing else was lost. Such a source could give `False` before, so a script that takes `incomplete` as a failure now fails for it. Each `from_raw` entry of `report["inputs"]` has the number of these chunks in the new key `searches_stopped`: read it to tell this case from lost records.
@@ -19,7 +41,7 @@ and this project adheres to
 
 ### Changed
 
-- This package now uses [evtx 0.18.0](https://github.com/omerbenamram/evtx/releases/tag/v0.18.0).
+- This package now uses [evtx 0.18.0](https://github.com/omerbenamram/evtx/releases/tag/v0.18.0). A build without a profile reads a log in less time with it: on a 30 MB Security log on Linux x86-64 with glibc, `records()` and `records_json()` on one thread took 4 to 13% less time than version 0.18.0 of this package built the same way. No published wheel was timed. The wheels for Linux x86-64 with glibc and for macOS on Apple silicon are built with a profile. The other wheels and a build from the sdist are built without one, for other platforms.
 
 ### Fixed
 
