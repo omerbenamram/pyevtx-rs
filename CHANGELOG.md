@@ -8,14 +8,17 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Breaking changes
+
+- `rebuild` and `rebuild_to_memory` report `incomplete` as `True` when the search for the rest of a cut chunk stopped at a limit, also when nothing else was lost. Such a source could give `False` before, so a script that takes `incomplete` as a failure now fails for it. Each `from_raw` entry of `report["inputs"]` has the number of these chunks in the new key `searches_stopped`: read it to tell this case from lost records.
+
 ### Added
 
-- `PyEvtxParser.carve_report()` says when records may be missing because a search stopped. A log in a raw source is often in pieces, and the scan looks for the rest of a chunk that is cut short. That search has limits. Each entry of `chunk_origins` now has `search_stopped`, which is `True` when a limit stopped the search for the rest of that chunk, and the new key `searches_stopped` counts these chunks. When it is not 0, the source may hold more records of these chunks than the parser returns.
+- `PyEvtxParser.carve_report()` says when records may be missing because a search stopped. A log in a raw source is often in pieces, and the scan looks for the rest of a chunk that is cut short. That search has limits. Each entry of `chunk_origins` now has `search_stopped`, which is `True` when a limit stopped the search for the rest of that chunk, and the new key `searches_stopped` counts these chunks. When it is not 0, the source may hold more records of these chunks than the parser returns. Code that compares an entry of `chunk_origins` with a whole dict must add the key.
 
 ### Changed
 
 - This package now uses [evtx 0.18.0](https://github.com/omerbenamram/evtx/releases/tag/v0.18.0).
-- `rebuild` and `rebuild_to_memory` report `incomplete` as `True` when the search for the rest of a cut chunk stopped at a limit, also when nothing else was lost. Such a source could give `False` before. Each `from_raw` entry of `report["inputs"]` has the number of these chunks in the new key `searches_stopped`. A script that takes `incomplete` as a failure can now see it for a source that used to pass.
 - For a chunk that NTFS compressed, `extents` and `compressed_len` in `carve_report()` now include the clusters that Windows left free between the compressed pieces of the chunk. So `compressed_len` can be larger than the 65,536 bytes of a chunk, and the ranges can hold data that is not the chunk's.
 
 ### Fixed
