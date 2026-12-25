@@ -1,0 +1,44 @@
+name: Publish to PyPI
+
+# Publishes the wheels and the sdist of a release to PyPI. ci.yml calls this once the wheels from
+# GitHub's Mac are on the GitHub release. When GitHub had no Mac, add wheels from another one to
+# the GitHub release and run this on the tag: RELEASING.md says how.
+#
+# PyPI gets a version all at once, and cannot be undone: RELEASING.md says why.
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release to publish. Leave empty on a run that is on the tag itself.
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish to PyPI
+    runs-on: ubuntu-latest
+    steps:
+      # For the script of the check. On a run from `master` with a tag, it is the one of `master`.
+      - uses: actions/checkout@v6
+      # The files that this run built, when ci.yml calls this. Nothing can change them after
+      # their build, which is not so for the files of a GitHub release. A run that was started by
+      # hand has built none, and this step then downloads nothing.
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Take from the GitHub release only what this run did not build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: gh release download "$TAG" --dir dist --pattern '*.whl' --pattern '*.tar.gz' --skip-existing
+      - name: Check that every file of a release is there
+        run: python3 scripts/check_wheel_abi.py --release dist
+      - uses: astral-sh/setup-uv@v8.2.0
+      - name: Publish to PyPI
+        env:
+          UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+        run: uv publish --check-url https://pypi.org/simple/ dist/*
