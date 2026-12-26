@@ -1,7 +1,8 @@
 name: CI
 
-# On a pull request this runs once, when it leaves draft: a push to a draft starts nothing. It tests
-# on Linux and Windows. Most checks run locally, and AGENTS.md lists them.
+# On a pull request this runs when it leaves draft, and again on each push while it is ready. A
+# push to a draft runs nothing. It tests on Linux and Windows. Most checks run locally, and
+# AGENTS.md lists them.
 #
 # The jobs that build the wheels run for a release: on its tag, where they also publish, and on its
 # pull request, as a dry run. `gh workflow run ci.yml --ref <branch>` is a dry run of any branch.
@@ -15,6 +16,7 @@ on:
       - "AGENTS.md"
       - "CLAUDE.md"
       - ".claude/**"
+      - "RELEASING.md"
   # auto-tag.yml dispatches this on the tag it pushes (its tag push doesn't trigger workflows).
   workflow_dispatch:
 
@@ -28,22 +30,22 @@ jobs:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     outputs:
-      release: ${{ steps.release.outputs.release }}
+      build: ${{ steps.version.outputs.build }}
     steps:
       - uses: actions/checkout@v6
       - name: Check CHANGELOG.md has notes for it, and whether this is a release
-        id: release
+        id: version
         run: |
           VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
           scripts/release-notes.sh "$VERSION" > /dev/null
           # A pull request is a release when its version has no tag. auto-tag.yml asks the same
           # after the merge.
-          RELEASE=true
+          BUILD=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
              [ -n "$(git ls-remote --tags origin "refs/tags/$VERSION")" ]; then
-            RELEASE=false
+            BUILD=false
           fi
-          echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
 
   test:
     name: Format and test
@@ -72,7 +74,7 @@ jobs:
 
   linux:
     needs: version
-    if: needs.version.outputs.release == 'true'
+    if: needs.version.outputs.build == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -151,7 +153,7 @@ jobs:
 
   linux-arm64:
     needs: version
-    if: needs.version.outputs.release == 'true'
+    if: needs.version.outputs.build == 'true'
     runs-on: ubuntu-latest
     # --zig runs on the host, where setup-python selects the `python` executable.
     # PyO3 0.29 parses the trailing 't' into its free-threaded ABI flags.
@@ -184,7 +186,7 @@ jobs:
 
   linux-aarch64-musl:
     needs: version
-    if: needs.version.outputs.release == 'true'
+    if: needs.version.outputs.build == 'true'
     runs-on: ubuntu-latest
     env:
       PYO3_CROSS_PYTHON_VERSION: ${{ matrix.python }}
@@ -215,7 +217,7 @@ jobs:
 
   linux-x86_64-musl:
     needs: version
-    if: needs.version.outputs.release == 'true'
+    if: needs.version.outputs.build == 'true'
     runs-on: ubuntu-latest
     env:
       PYO3_CROSS_PYTHON_VERSION: ${{ matrix.python }}
@@ -251,7 +253,7 @@ jobs:
       fail-fast: false
       matrix:
         # One of the two is enough for a pull request that releases nothing.
-        python: ${{ fromJSON(needs.version.outputs.release == 'true' && '["3.10", "3.14t"]' || '["3.10"]') }}
+        python: ${{ fromJSON(needs.version.outputs.build == 'true' && '["3.10", "3.14t"]' || '["3.10"]') }}
     steps:
       - uses: actions/checkout@v6
       - name: Install Python
@@ -277,7 +279,7 @@ jobs:
   # One job for all four wheels, so that it needs one Mac: GitHub is often short of them.
   macos:
     needs: version
-    if: needs.version.outputs.release == 'true'
+    if: needs.version.outputs.build == 'true'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v6
@@ -296,8 +298,7 @@ jobs:
   # other versions for Linux and on the newest for Windows. The macos job does so for its own.
   test-abi3:
     name: Test abi3 wheel (${{ matrix.os }}, Python ${{ matrix.python }})
-    needs: [version, linux, windows]
-    if: needs.version.outputs.release == 'true'
+    needs: [linux, windows]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -327,7 +328,7 @@ jobs:
   sdist:
     name: Source distribution
     needs: version
-    if: needs.version.outputs.release == 'true'
+    if: needs.version.outputs.build == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
