@@ -17,9 +17,10 @@ This project is published to PyPI as `evtx`. Its version is independent of the `
    `Cargo.lock` (CI builds with `--locked`), and adds a `## [X.Y.Z - YYYY-MM-DD]` section to
    `CHANGELOG.md`. That section becomes the GitHub release's notes, followed by GitHub's list of
    merged PRs, and CI fails the PR without it.
-4. Merge it when the `macos` job has passed on its last commit, or
-   `scripts/build_macos_wheels.sh` has on Omer's Mac when GitHub had no Mac for it. A macOS
-   failure after the merge keeps the version off PyPI, but its tag is spent.
+4. Merge it when its CI run has passed on its last commit. Only the run of a release builds the
+   wheels of every platform. When GitHub had no Mac for the `macos` job,
+   `scripts/build_macos_wheels.sh` on Omer's Mac stands in for it. A macOS failure after the merge
+   keeps the version off PyPI, but its tag is spent.
 
 The merge runs `.github/workflows/auto-tag.yml`. It sees a `Cargo.toml` version with no tag,
 pushes the `X.Y.Z` tag on the merge commit, and runs `.github/workflows/ci.yml` on the tag. Once

@@ -1,10 +1,20 @@
 name: CI
 
+# On a pull request this runs once, when it leaves draft: a push to a draft starts nothing. It tests
+# on Linux and Windows. Most checks run locally, and AGENTS.md lists them.
+#
+# The jobs that build the wheels run for a release: on its tag, where they also publish, and on its
+# pull request, as a dry run. `gh workflow run ci.yml --ref <branch>` is a dry run of any branch.
 on:
   push:
     tags:
       - "[0-9]+.[0-9]+.[0-9]+"
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths-ignore:
+      - "AGENTS.md"
+      - "CLAUDE.md"
+      - ".claude/**"
   # auto-tag.yml dispatches this on the tag it pushes (its tag push doesn't trigger workflows).
   workflow_dispatch:
 
@@ -13,29 +23,56 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  release-notes:
-    name: Check release notes
+  version:
+    name: Check the version
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.release.outputs.release }}
     steps:
       - uses: actions/checkout@v6
-      - name: Check CHANGELOG.md has notes for the Cargo.toml version
+      - name: Check CHANGELOG.md has notes for it, and whether this is a release
+        id: release
         run: |
           VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
           scripts/release-notes.sh "$VERSION" > /dev/null
+          # A pull request is a release when its version has no tag. auto-tag.yml asks the same
+          # after the merge.
+          RELEASE=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
+             [ -n "$(git ls-remote --tags origin "refs/tags/$VERSION")" ]; then
+            RELEASE=false
+          fi
+          echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
 
-  format:
-    name: Check formatting
-    # Pull requests only: a release run should not end red over formatting.
-    if: github.event_name == 'pull_request'
+  test:
+    name: Format and test
+    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - name: Checkout Rust EVTX (for samples)
+        uses: actions/checkout@v6
+        with:
+          repository: omerbenamram/evtx
+          path: evtx-rs
+          # The provider binaries of samples/dlls, which tests/test_messages.py reads.
+          lfs: true
+      # No cache: nothing runs on `master` to fill one, and a pull request has one run.
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
       - run: cargo fmt -- --check
+      - uses: astral-sh/setup-uv@v8.2.0
+      - run: make test
+        env:
+          UV_PYTHON: "3.10"
+          # tests/test_rust_parity.py checks the records against evtx's own over its samples.
+          EVTX_SAMPLES: ${{ github.workspace }}/evtx-rs/samples
 
   linux:
+    needs: version
+    if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -113,6 +150,8 @@ jobs:
           CARGO_TARGET_DIR: ${{ runner.temp }}/parity-target
 
   linux-arm64:
+    needs: version
+    if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
     # --zig runs on the host, where setup-python selects the `python` executable.
     # PyO3 0.29 parses the trailing 't' into its free-threaded ABI flags.
@@ -130,7 +169,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-unknown-linux-gnu
-      - uses: Swatinem/rust-cache@v2
       - uses: PyO3/maturin-action@v1
         with:
           maturin-version: "v1.15.0"
@@ -145,6 +183,8 @@ jobs:
           path: dist
 
   linux-aarch64-musl:
+    needs: version
+    if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
     env:
       PYO3_CROSS_PYTHON_VERSION: ${{ matrix.python }}
@@ -160,7 +200,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-unknown-linux-musl
-      - uses: Swatinem/rust-cache@v2
       - uses: PyO3/maturin-action@v1
         with:
           maturin-version: "v1.15.0"
@@ -175,6 +214,8 @@ jobs:
           path: dist
 
   linux-x86_64-musl:
+    needs: version
+    if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
     env:
       PYO3_CROSS_PYTHON_VERSION: ${{ matrix.python }}
@@ -190,7 +231,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-musl
-      - uses: Swatinem/rust-cache@v2
       - uses: PyO3/maturin-action@v1
         with:
           maturin-version: "v1.15.0"
@@ -205,18 +245,19 @@ jobs:
           path: dist
 
   windows:
+    needs: version
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.14t"]
+        # One of the two is enough for a pull request that releases nothing.
+        python: ${{ fromJSON(needs.version.outputs.release == 'true' && '["3.10", "3.14t"]' || '["3.10"]') }}
     steps:
       - uses: actions/checkout@v6
       - name: Install Python
         uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
-      - uses: Swatinem/rust-cache@v2
       - uses: PyO3/maturin-action@v1
         with:
           maturin-version: "v1.15.0"
@@ -235,6 +276,8 @@ jobs:
 
   # One job for all four wheels, so that it needs one Mac: GitHub is often short of them.
   macos:
+    needs: version
+    if: needs.version.outputs.release == 'true'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v6
@@ -253,7 +296,8 @@ jobs:
   # other versions for Linux and on the newest for Windows. The macos job does so for its own.
   test-abi3:
     name: Test abi3 wheel (${{ matrix.os }}, Python ${{ matrix.python }})
-    needs: [linux, windows]
+    needs: [version, linux, windows]
+    if: needs.version.outputs.release == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -282,6 +326,8 @@ jobs:
   # into a wheel and tested, so what is published is known to compile on its own.
   sdist:
     name: Source distribution
+    needs: version
+    if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
